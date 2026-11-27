@@ -2,90 +2,102 @@
 
 *attacca* (It.): go straight into the next movement without a pause.
 
-Minimal iOS 17+ SwiftUI app: pick a folder in iCloud Drive, browse its subfolders,
-and play every audio file in a folder one after another, sorted by file name.
+An iPhone web app that plays every audio file in a folder, in file-name order, without gaps
+between tracks. Files stay on the phone; nothing is uploaded.
 
-## Features
-- One-time **setup screen** explaining the iCloud Drive grant (an Apple privacy requirement), with steps;
-  the choice is validated, so picking a sub-folder by mistake triggers an explanation and a retry
-- The grant persists via a security-scoped bookmark; all browsing is then in-app
-- Reopens in the **last folder viewed**
-- Clickable **breadcrumb** at the top (`iCloud Drive : Music : Bach`): tap any level to jump there
-- Folder tree browsing, audio files listed per folder
-- Sequential playback in name order (Finder-style: "Track 2" before "Track 10")
-- **Gapless** transitions between tracks (true *attacca*), via SFBAudioEngine
-- Formats: Ogg Vorbis, FLAC, MP3, AAC/M4A, ALAC, WAV, AIFF, CAF, WavPack, Monkey's Audio, Musepack, and more.
-  Only files the engine can decode are listed.
-- Downloads iCloud placeholders on demand; prefetches the next 2 tracks
-- "Download all" button per folder (cloud icon, top right)
-- Background playback, lock-screen / Control Center controls, scrubbing
-- Handles calls and other audio interruptions
-- No iCloud entitlement needed
+Plain HTML, CSS and JavaScript. No build step, no dependencies.
 
-## Build (GitHub Actions only)
-
-You don't need a Mac or Xcode to build your own IPA. Every push to `main` or a `v*` tag (or **Actions → Build unsigned IPA → Run workflow**)
-builds an unsigned `Attacca.ipa` on a GitHub-hosted macOS runner via `.github/workflows/build.yml`:
-
-1. `xcodegen generate` creates `Attacca.xcodeproj` from `project.yml`
-2. `xcodebuild` builds for iOS with code signing disabled
-3. `Attacca.app` is packaged as `Payload/Attacca.app` → `Attacca.ipa`
-4. The IPA is uploaded as the run artifact **`Attacca-ipa`** (kept 30 days) and published as a GitHub Release
-   (see **Releases & versions** below)
-
-## Releases & versions
-
-- Push to `main` (or **Run workflow**) → **dev build**, published as a pre-release `build-N`.
-- Push a tag `vX.Y.Z` → **versioned release** `Attacca X.Y.Z`, marked **Latest**.
-  The app's version is taken from the tag; the build number is the Actions run number.
-- The phone link `…/releases/latest/download/Attacca.ipa` always gives the newest **versioned** release;
-  dev builds are pre-releases and are skipped.
-- Version shown in the app: ⚙︎ → bottom of the screen.
-
-```bash
-git tag v1.0.2 && git push origin v1.0.2     # cut the next release
-```
-
-## Install (SideStore)
-
-SideStore signs the IPA on the iPhone with your Apple ID.
-
-1. One-time: install SideStore via iloader (computer + USB), install **LocalDevVPN**,
-   enable **Settings → Privacy & Security → Developer Mode**.
-2. In iPhone Safari open `https://github.com/JagSingh/Attacca/releases/latest/download/Attacca.ipa` → **Download** (lands in Files → Downloads).
-3. Connect LocalDevVPN → **SideStore → My Apps → +** → pick `Attacca.ipa`.
-4. Every 7 days: LocalDevVPN → SideStore → **Refresh All**.
-
-Bundle ID: `com.jagmsingh.attacca` (SideStore appends your team ID when signing).
+## Requirements
+- iPhone with iOS 18.4 or later, in Safari. On anything else Attacca shows a message instead of
+  the app (checked from the browser's user agent).
+- Music in a folder in **iCloud Drive** or **On My iPhone**. iOS does not allow picking whole
+  folders from Google Drive, Dropbox or OneDrive; copy the music into iCloud Drive in the Files app.
 
 ## Use
-1. Put music in a folder in iCloud Drive (from a Mac, iCloud.com, or the Files app).
-2. First launch: tap **Choose iCloud Drive**, then in the picker tap **iCloud Drive** → **Open** (one time only).
-3. Tap a track to play from there, or **Play All**.
+1. Tap **Open Folder in the Files App to Play**, pick a folder, tap **Open**.
+2. Browse subfolders; tap a track to play from there to the end of the folder.
+3. Tap the folder name at the top to pick a folder again. Tap a parent in the breadcrumb
+   (`Music : Bach`) to go up.
 
-## Offline
-- Tracks played or downloaded stay on the device, but iOS can evict them when storage is low.
-- For guaranteed offline use: in the **Files** app, long-press the music folder > **Keep Downloaded**.
+Safari cannot keep access to a folder between visits, so each visit starts with one tap on
+that button. The picker opens in the last folder used. Attacca then returns to the
+subfolder you were viewing and resumes the last track where you left it.
+
+Pick an album or a modest collection rather than all of iCloud Drive: Safari hands over every
+file in the folder at once, so a very large folder is slow to open.
+
+## Install on the iPhone
+1. In Safari, open the app at **https://jagsingh.github.io/Attacca/**. This is the GitHub Pages
+   site for this repository (https://github.com/JagSingh/Attacca), built from its `main`
+   branch; the repository URL itself shows the source, not the app.
+2. Share -> **Add to Home Screen**. Because the site is HTTPS, the app also opens offline.
+3. In the Files app, long-press the music folder -> **Keep Downloaded**, so every track stays
+   on the phone.
+
+With both, Attacca works fully offline: open it from the Home Screen, pick the folder, play.
+
+## Run elsewhere
+Any static HTTPS host works (GitHub Pages, Netlify, a path on your own site).
+
+For testing on your Wi-Fi:
+
+```bash
+python3 serve.py 8000      # then open http://<computer-ip>:8000 on the iPhone
+```
+
+`serve.py` turns caching off so every reload picks up changes. Offline launch needs HTTPS, so
+it does not work from a plain `http://` address.
+
+## Design
+
+**Library.** Safari's folder picker returns every file in the folder as a flat list with
+relative paths. `buildLibrary()` turns it into a tree of folders and tracks once, keeping only
+files Safari can decode and skipping hidden files. Folders and tracks are sorted in natural
+order ("Track 2" before "Track 10").
+
+**File list.** Like the Files app: names without extensions, and long names shortened in the
+middle so the start and end stay visible. Each file's type shows as its extension, set
+diagonally in the icon. The player bar shows the full file name.
+
+**Navigation.** One screen. Entering a folder pushes a browser history entry, so the
+breadcrumb and the back gesture share one stack.
+
+**Gapless playback.** Web Audio. Each track is decoded to an `AudioBuffer`, and the next track
+is scheduled to start on the exact sample the current one ends. Only the current and next
+buffers are kept in memory. The audio session is set to `playback`, so music keeps going when
+the phone is locked and ignores the silent switch.
+
+**No stutter when switching.** Decoding on the iPhone is heavy enough to make a starting track
+stutter. So the next track is decoded a few seconds into the current one, a new track waits
+for any decode still running, and the old track fades out over 40 ms instead of being cut.
+
+**Lock screen.** iOS only sends previous/next/scrub to a page with a playing `<audio>`
+element, and shows that element's time. So a silent clip as long as the current track plays
+alongside the music, kept at the same position and play state.
+
+**Saved state.** In `localStorage`: the picked folder's name, the subfolder being viewed, and
+the playing track and position (saved every 2 s and on pause). Picking the same folder again
+restores both; picking a different folder clears them.
+
+**Look.** Black, white and grey only. Dark by default, with a pure black background that lets
+OLED pixels switch off; light when the iPhone is in Light Mode (including Automatic appearance
+during the day).
 
 ## Files
 | File | Role |
 |---|---|
-| `AttaccaApp.swift` | App entry, injects shared state |
-| `FolderAccess.swift` | Granted root + bookmark, navigation path persisted across launches |
-| `Library.swift` | Lists folders/audio files, sorting, placeholder names |
-| `CloudFile.swift` | iCloud download status, on-demand download with timeout |
-| `Player.swift` | SFBAudioEngine `AudioPlayer`: gapless queue, auto-advance, Now Playing, remote commands |
-| `Views.swift` | Root, breadcrumb bar, folder list, track rows, mini player |
-| `Setup.swift` | One-time setup screen and validated iCloud Drive picker |
-| `Assets.xcassets/AppIcon` | App icon (single 1024×1024, iOS generates the rest) |
-| `design/make_icon.py` | Regenerates the icon: `python3 design/make_icon.py AppIcon.png` (needs Pillow + NumPy) |
+| `index.html` | Markup and styles |
+| `app.js` | Library, navigation, player, lock screen, UI |
+| `sw.js` | Caches the app's files for offline launch (HTTPS only) |
+| `manifest.webmanifest`, `icons/` | Home Screen app name and icons |
+| `serve.py` | Local test server with caching off |
 
-## Notes
-- Audio engine: [SFBAudioEngine](https://github.com/sbooth/SFBAudioEngine) 0.14.0 (MIT), pinned in `project.yml`.
-  Some bundled codecs are LGPL and are linked statically here, which is fine for personal use;
-  redistributing the app would require dynamic linking.
-- First build takes longer (~10–15 min) while Swift Package Manager fetches and compiles the codecs.
-- For strict byte-order sorting instead of Finder-style, replace `localizedStandardCompare` with `<` in `Library.swift`.
+## Formats
+MP3, AAC/M4A, ALAC, FLAC, Opus, Ogg Vorbis, WAV, AIFF, CAF. Files Safari cannot decode are
+skipped with a message.
 
----
-(c) 2026 jag.m.singh@gmail.com
+## Limits
+- The playing track and the next one are fully decoded in memory, about 10 MB per minute of
+  stereo. Fine for albums and movements; a single file hours long may fail.
+- MP3 and AAC are gapless only when the encoder wrote padding information (LAME/Xing, iTunes).
+  FLAC, WAV, ALAC and Opus are always exact.
