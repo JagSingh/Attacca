@@ -2,7 +2,7 @@
 // iPhone web app (Safari, iOS 18.4+). No build step, no dependencies.
 'use strict';
 
-const VERSION = '2.5.1';
+const VERSION = '2.5.2';
 
 // Attacca needs Safari's folder picker, which arrived in iOS 18.4. Since iOS 26 Safari reports
 // at most "iPhone OS 18_6" in its user agent, so newer versions also pass.
