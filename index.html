@@ -7,9 +7,9 @@
 <meta name="theme-color" content="#000000" media="(prefers-color-scheme: dark)">
 <meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)">
 <meta name="apple-mobile-web-app-capable" content="yes">
-<!-- Home Screen app: "default" lets the status bar take theme-color (black in dark mode, white in
-     light mode). A style picked from the appearance at launch would stick when the phone switches. -->
-<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<!-- Home Screen app: iOS fixes the status bar at launch and ignores theme-color, so it cannot follow
+     dark/light mode. Use white text over a strip the page keeps black in both modes (body::before). -->
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="apple-mobile-web-app-title" content="Attacca">
 <title>Attacca</title>
 <link rel="manifest" href="manifest.webmanifest">
@@ -37,7 +37,7 @@
   html { -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
   body { font: 17px/1.4 -apple-system, system-ui, sans-serif; background: var(--bg); color: var(--text);
     min-height: 100vh; -webkit-font-smoothing: antialiased; }
-  body::before { content: ""; position: fixed; inset: 0 0 auto; height: var(--top); background: var(--bg); z-index: 30; }
+  body::before { content: ""; position: fixed; inset: 0 0 auto; height: var(--top); background: #000; z-index: 30; }
   button { font: inherit; color: inherit; background: none; border: 0; padding: 0; cursor: pointer; }
   [hidden] { display: none !important; }
   svg { width: 100%; height: 100%; fill: currentColor; }
