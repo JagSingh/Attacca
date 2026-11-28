@@ -2,7 +2,7 @@
 // iPhone web app (Safari, iOS 18.4+). No build step, no dependencies.
 'use strict';
 
-const VERSION = '2.5.0';
+const VERSION = '2.5.1';
 
 // Attacca needs Safari's folder picker, which arrived in iOS 18.4. Since iOS 26 Safari reports
 // at most "iPhone OS 18_6" in its user agent, so newer versions also pass.
@@ -107,6 +107,7 @@ const view = {
   open(root) {
     const saved = store.get();
     const same = saved.root === root.name;
+    if (!same) player.reset();                 // a different folder: the old track no longer applies
     this.root = root;
     this.path = [];
     history.replaceState({ depth: 0 }, '');
@@ -393,6 +394,16 @@ const player = {
       s.src.stop(this.fadeEnd);
     }
     this.segments = [];
+  },
+
+  // Stop and forget the queue: the player bar goes back to its "tap a track" hint.
+  reset() {
+    if (!this.ctx) return;
+    this.gen++;
+    this.stop();
+    this.buffers.clear();
+    Object.assign(this, { queue: [], index: 0, loading: false, paused: false, lastPos: 0 });
+    this.changed();
   },
 
   finish() {
