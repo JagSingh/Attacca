@@ -1,5 +1,7 @@
 # Attacca
 
+**[What is Attacca?](https://jagmsingh.com/Attacca/Attacca.html)** - overview, screenshot and install steps.
+
 *attacca* (It.): go straight into the next movement without a pause.
 
 An iPhone web app that plays every audio file in a folder, in file-name order, without gaps
@@ -11,7 +13,7 @@ Plain HTML, CSS and JavaScript. No build step, no dependencies.
 - iPhone with iOS 18.4 or later, in Safari. On anything else Attacca shows a message instead of
   the app (checked from the browser's user agent).
 - Music in a folder in **iCloud Drive** or **On My iPhone**. iOS does not allow picking whole
-  folders from Google Drive, Dropbox or OneDrive; copy the music into iCloud Drive in the Files app.
+  folders from Google Drive, Dropbox or OneDrive.
 
 ## Use
 1. Tap **Open Folder in the Files App to Play**, pick a folder, tap **Open**.
@@ -27,9 +29,7 @@ Pick an album or a modest collection rather than all of iCloud Drive: Safari han
 file in the folder at once, so a very large folder is slow to open.
 
 ## Install on the iPhone
-1. In Safari, open the app at **https://jagsingh.github.io/Attacca/**. This is the GitHub Pages
-   site for this repository (https://github.com/JagSingh/Attacca), built from its `main`
-   branch; the repository URL itself shows the source, not the app.
+1. In Safari, open the app at https://jagmsingh.com/Attacca/.
 2. Share -> **Add to Home Screen**. Because the site is HTTPS, the app also opens offline.
 3. In the Files app, long-press the music folder -> **Keep Downloaded**, so every track stays
    on the phone.
