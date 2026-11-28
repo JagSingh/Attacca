@@ -102,6 +102,8 @@
     backdrop-filter: blur(20px); -webkit-backdrop-filter: blur(20px); border-top: 1px solid var(--line); }
   #player .wrap { display: grid; gap: 8px; padding: 12px 16px; }
   #now-name { font-weight: 600; font-size: 15px; overflow-wrap: anywhere; }
+  #player.idle #now-name { font-weight: 400; color: var(--muted); }
+  .controls button:disabled { opacity: .3; cursor: default; }
   .progress { display: grid; grid-template-columns: auto 1fr auto; gap: 10px; align-items: center;
     font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums; }
   #seek { -webkit-appearance: none; appearance: none; width: 100%; height: 20px; margin: 0; background: transparent; --fill: 0%; }

@@ -2,7 +2,7 @@
 // iPhone web app (Safari, iOS 18.4+). No build step, no dependencies.
 'use strict';
 
-const VERSION = '2.4.1';
+const VERSION = '2.5.0';
 
 // Attacca needs Safari's folder picker, which arrived in iOS 18.4. Since iOS 26 Safari reports
 // at most "iPhone OS 18_6" in its user agent, so newer versions also pass.
@@ -628,6 +628,7 @@ const ui = {
     scrollTo(0, 0);
     this.markPlaying(true);
     fitNames();
+    this.renderPlayer();
   },
 
   renderCrumbs() {
@@ -654,18 +655,19 @@ const ui = {
     }
   },
 
+  // Shown once a folder is open. Before the first track, it holds a hint and greyed controls.
   renderPlayer() {
-    const t = player.track;
-    $('#player').hidden = !t;
-    document.body.classList.toggle('with-player', !!t);
-    if (t) {
-      $('#now-name').textContent = t.name;
-      $('#now-index').textContent = `${player.index + 1} of ${player.queue.length}`;
-      $('#loading').hidden = !player.loading;
-      const playing = player.active && !player.paused;
-      $('#play').classList.toggle('playing', playing);
-      $('#play').setAttribute('aria-label', playing ? 'Pause' : 'Play');
-    }
+    const t = player.track, shown = !!(t || view.root);
+    $('#player').hidden = !shown;
+    $('#player').classList.toggle('idle', !t);
+    document.body.classList.toggle('with-player', shown);
+    for (const id of ['#prev', '#play', '#next']) $(id).disabled = !t;
+    $('#now-name').textContent = t ? t.name : 'Tap a track in the list above to start playing the music.';
+    $('#now-index').textContent = t ? `${player.index + 1} of ${player.queue.length}` : '';
+    $('#loading').hidden = !player.loading;
+    const playing = player.active && !player.paused;
+    $('#play').classList.toggle('playing', playing);
+    $('#play').setAttribute('aria-label', playing ? 'Pause' : 'Play');
     this.markPlaying();
     this.renderProgress();
   },
