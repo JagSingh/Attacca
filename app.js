@@ -2,7 +2,7 @@
 // iPhone web app (Safari, iOS 18.4+). No build step, no dependencies.
 'use strict';
 
-const VERSION = '2.5.4';
+const VERSION = '2.5.5';
 
 // Attacca needs Safari's folder picker, which arrived in iOS 18.4. Since iOS 26 Safari reports
 // at most "iPhone OS 18_6" in its user agent, so newer versions also pass.
@@ -178,6 +178,8 @@ const player = {
   fadeEnd: 0,            // context time when the last fade-out ends
   lastPos: 0,            // last known position, kept if iOS drops the sources
   lastSave: 0,
+  stalledSince: 0,       // when audio should be playing but the context is not running
+  stalled: false,        // the context got stuck; the next tap replaces it
 
   get track() { return this.queue[this.index] ?? null; },
   get active() { return this.segments.length > 0 || this.loading; },
@@ -190,13 +192,30 @@ const player = {
 
   // Must run inside a tap: Safari only starts audio from one. Never un-pauses.
   unlock() {
+    if (this.ctx && this.stalled) this.rebuild();
     if (this.ctx) { if (!this.paused) this.ctx.resume(); return; }
     try { navigator.audioSession.type = 'playback'; } catch {}
+    this.makeContext();
+    lockScreen.init();
+    setInterval(() => this.tick(), 250);
+  },
+
+  makeContext() {
     this.ctx = new AudioContext({ latencyHint: 'playback' });
     this.gain = this.ctx.createGain();
     this.gain.connect(this.ctx.destination);
-    lockScreen.init();
-    setInterval(() => this.tick(), 250);
+    this.fadeEnd = 0;
+  },
+
+  // A stuck context may never resume, so replace it. Decoded buffers work in any context and
+  // are kept; the track restarts from lastPos on the next start().
+  rebuild() {
+    this.stalled = false;
+    this.gen++;
+    this.stop();
+    this.loading = false;
+    try { this.ctx.close(); } catch {}
+    this.makeContext();
   },
 
   // ---- controls
@@ -229,6 +248,7 @@ const player = {
 
   resume() {
     if (!this.track) return;
+    if (this.stalled) this.unlock();
     if (!this.active) { this.start(this.index, this.lastPos); return; }
     this.paused = false;
     this.ctx.resume();
@@ -369,7 +389,22 @@ const player = {
     this.changed();
   },
 
+  // Safari's AudioContext can stay suspended or "interrupted" while the page thinks it is
+  // playing (iOS then shows Attacca as playing, but the clock is stuck). Rather than sit there,
+  // pause and ask for a tap: Safari only starts audio from one, and that tap rebuilds the context.
+  checkStalled() {
+    const stuck = this.segments.length && !this.paused && this.ctx.state !== 'running';
+    if (!stuck) { this.stalledSince = 0; return; }
+    if (!this.stalledSince) { this.stalledSince = Date.now(); return; }
+    if (Date.now() - this.stalledSince < 1500) return;
+    this.stalledSince = 0;
+    this.pause();
+    this.stalled = true;
+    ui.toast('Safari\'s audio did not start. Tap Play to restart it.');
+  },
+
   tick() {
+    this.checkStalled();
     if (this.segments.length > 1 && this.ctx.currentTime >= this.segments[1].when) {
       this.segments.shift();
       this.advance();
