@@ -2,7 +2,7 @@
 // iPhone web app (Safari, iOS 18.4+). No build step, no dependencies.
 'use strict';
 
-const VERSION = '2.5.3';
+const VERSION = '2.5.4';
 
 // Attacca needs Safari's folder picker, which arrived in iOS 18.4. Since iOS 26 Safari reports
 // at most "iPhone OS 18_6" in its user agent, so newer versions also pass.
@@ -574,6 +574,7 @@ const ui = {
   setHeader(inFolder) {
     $('#brand').hidden = inFolder;
     for (const id of ['#pick', '#crumbs', '#count']) $(id).hidden = !inFolder;
+    this.renderReading();
   },
 
   renderUnsupported() {
@@ -694,6 +695,12 @@ const ui = {
     $('#total').textContent = d ? clock(d) : '-:--';
   },
 
+  // While a picked folder is being read: a spinner and "Reading folder" in place of the count.
+  renderReading() {
+    $('#reading').hidden = !reading.on;
+    if (view.root) $('#count').hidden = reading.on;
+  },
+
   toastTimer: 0,
   toast(message) {
     const box = $('#toast');
@@ -708,16 +715,49 @@ const ui = {
 
 // Opening the picker is also the tap that unlocks audio, so a resumed track can start as
 // soon as the files arrive.
+//
+// After Open, Safari lists every file in the folder (from iCloud if needed) before the page
+// gets anything, which can take many seconds, and it ignores new picker taps meanwhile. So
+// from the tap until the files arrive (or the picker is cancelled) the header says so.
+const reading = {
+  on: false,
+  timer: 0,
+  start() {
+    this.on = true;
+    clearTimeout(this.timer);
+    this.timer = setTimeout(() => this.stop(), 60000);   // in case Safari never reports back
+    ui.renderReading();
+  },
+  stop() {
+    this.on = false;
+    clearTimeout(this.timer);
+    ui.renderReading();
+  },
+};
+
 function pick() {
+  if (reading.on) ui.toast('Still reading the folder. Large or iCloud folders can take a while.');
   $('#picker').click();
   player.unlock();
+  reading.start();
 }
 
 $('#picker').onchange = e => {
   const files = [...e.target.files];
   e.target.value = '';
-  if (files.length) view.open(buildLibrary(files));
+  reading.stop();
+  if (!files.length) {
+    ui.toast('No files came back from that folder. If it is in iCloud Drive, wait a moment and pick it again.');
+    return;
+  }
+  const library = buildLibrary(files);
+  if (!library.folders.length && !library.tracks.length) {
+    ui.toast(`"${library.name}" has no audio files Attacca can play.`);
+    return;
+  }
+  view.open(library);
 };
+$('#picker').addEventListener('cancel', () => reading.stop());
 
 // In a folder, tapping anywhere in the header picks a folder; parent crumbs navigate up.
 $('header .wrap').onclick = e => {

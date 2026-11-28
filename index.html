@@ -48,7 +48,7 @@
   header { position: sticky; top: 0; z-index: 5; padding-top: var(--top); background: var(--bar);
     backdrop-filter: blur(18px); -webkit-backdrop-filter: blur(18px); border-bottom: 1px solid var(--line); }
   header .wrap { display: flex; align-items: center; gap: 10px; padding: 10px 16px; min-height: 50px; }
-  #brand { display: flex; align-items: center; gap: 10px; font-weight: 700; }
+  #brand { flex: 1; display: flex; align-items: center; gap: 10px; font-weight: 700; }
   #brand img { width: 28px; height: 28px; border-radius: 7px; }
   #pick { flex: none; width: 30px; height: 30px; padding: 4px; }
   #crumbs { flex: 1; display: flex; align-items: center; gap: 6px; min-width: 0; font-size: 15px; overflow: hidden; }
@@ -115,6 +115,9 @@
   #play.playing .pause { display: block; }
   #loading { width: 18px; height: 18px; border-radius: 50%; border: 2px solid var(--line); border-top-color: var(--muted);
     animation: spin .8s linear infinite; }
+  #reading { flex: none; display: flex; align-items: center; gap: 6px; font-size: 13px; color: var(--muted); }
+  #reading .spinner { width: 14px; height: 14px; border-radius: 50%; border: 2px solid var(--line);
+    border-top-color: var(--muted); animation: spin .8s linear infinite; }
   @keyframes spin { to { transform: rotate(360deg); } }
 
   #toast { position: fixed; left: 50%; transform: translateX(-50%); bottom: calc(24px + var(--bottom)); z-index: 20;
@@ -133,6 +136,7 @@
     </button>
     <nav id="crumbs" aria-label="Folder path" hidden></nav>
     <span id="count" hidden></span>
+    <span id="reading" hidden><span class="spinner"></span>Reading folder…</span>
   </div>
 </header>
 
