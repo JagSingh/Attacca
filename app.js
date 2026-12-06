@@ -2,7 +2,7 @@
 // iPhone web app (Safari, iOS 18.4+). No build step, no dependencies.
 'use strict';
 
-const VERSION = '2.5.5';
+const VERSION = '2.5.6';
 
 // Attacca needs Safari's folder picker, which arrived in iOS 18.4. Since iOS 26 Safari reports
 // at most "iPhone OS 18_6" in its user agent, so newer versions also pass.
@@ -178,7 +178,7 @@ const player = {
   fadeEnd: 0,            // context time when the last fade-out ends
   lastPos: 0,            // last known position, kept if iOS drops the sources
   lastSave: 0,
-  stalledSince: 0,       // when audio should be playing but the context is not running
+  clock: { t: -1, at: 0, kicked: 0 },   // watchdog on ctx.currentTime (see checkStalled)
   stalled: false,        // the context got stuck; the next tap replaces it
 
   get track() { return this.queue[this.index] ?? null; },
@@ -389,18 +389,35 @@ const player = {
     this.changed();
   },
 
-  // Safari's AudioContext can stay suspended or "interrupted" while the page thinks it is
-  // playing (iOS then shows Attacca as playing, but the clock is stuck). Rather than sit there,
-  // pause and ask for a tap: Safari only starts audio from one, and that tap rebuilds the context.
+  // Safari's AudioContext can stop its clock while the page thinks it is playing: after the
+  // app has been closed for a while, the first track can sit at 0:00 with no sound while
+  // ctx.state still says "running" and the lock screen (the silent <audio>) runs on. A pause
+  // and play cures it, so the watchdog does the same: if the clock has not moved for 1 s, it
+  // suspends and resumes the context. If the clock is still stuck 2 s later, it pauses and
+  // asks for a tap, which replaces the context.
   checkStalled() {
-    const stuck = this.segments.length && !this.paused && this.ctx.state !== 'running';
-    if (!stuck) { this.stalledSince = 0; return; }
-    if (!this.stalledSince) { this.stalledSince = Date.now(); return; }
-    if (Date.now() - this.stalledSince < 1500) return;
-    this.stalledSince = 0;
+    const c = this.clock, now = Date.now(), t = this.ctx.currentTime;
+    if (!this.segments.length || this.paused || t !== c.t) {
+      Object.assign(c, { t, at: now, kicked: 0 });
+      return;
+    }
+    if (!c.kicked) {
+      if (now - c.at >= 1000) { c.kicked = now; this.kick(); }
+      return;
+    }
+    if (now - c.kicked < 2000) return;
+    Object.assign(c, { at: now, kicked: 0 });
     this.pause();
     this.stalled = true;
     ui.toast('Safari\'s audio did not start. Tap Play to restart it.');
+  },
+
+  // What a manual pause and play does to the context, without touching the play state.
+  kick() {
+    const ctx = this.ctx;
+    ctx.suspend()
+      .then(() => { if (ctx === this.ctx && !this.paused) return ctx.resume(); })
+      .catch(() => {});
   },
 
   tick() {
