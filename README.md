@@ -4,8 +4,8 @@
 
 *attacca* (It.): go straight into the next movement without a pause.
 
-An iPhone web app that plays every audio file in a folder, in file-name order, without gaps
-between tracks. Files stay on the phone; nothing is uploaded.
+An iPhone web app that plays every audio file in a folder, in file-name order. Opus tracks
+play with no gap between them. Files stay on the phone; nothing is uploaded.
 
 Plain HTML, CSS and JavaScript. No build step, no dependencies.
 
@@ -62,22 +62,48 @@ diagonally in the icon. The player bar shows the full file name.
 **Navigation.** One screen. Entering a folder pushes a browser history entry, so the
 breadcrumb and the back gesture share one stack.
 
-**Gapless playback.** Web Audio. Each track is decoded to an `AudioBuffer`, and the next track
-is scheduled to start on the exact sample the current one ends. Only the current and next
-buffers are kept in memory. The audio session is set to `playback`, so music keeps going when
-the phone is locked and ignores the silent switch.
+**One audio element.** All sound plays through a single `<audio>` element, so iOS uses its
+native media pipeline: large output buffers, lock-screen controls and Now Playing. Versions
+before 3.0 used Web Audio, which keeps the audio hardware in a low-latency mode (about 18 ms
+of output buffer). Measured with iOS PowerLog over an hour of locked playback through the
+speaker, the audio codec used about 190 mWh with Web Audio and about 75 mWh with `<audio>`,
+for the same Opus files.
 
-**No stutter when switching.** Decoding on the iPhone is heavy enough to make a starting track
-stutter. So the next track is decoded a few seconds into the current one, a new track waits
-for any decode still running, and the old track fades out over 40 ms instead of being cut.
+**Gapless Opus.** A run of consecutive Opus tracks plays as one `ManagedMediaSource` stream.
+Safari's stream accepts Opus only in WebM, so `opusToWebm()` (`opus.js`) rewraps each Ogg
+file as WebM: the Opus packets are copied unchanged, and the encoder's start delay and end
+padding are recorded (`CodecDelay`, `DiscardPadding`) so the player can trim them. The
+tracks go into one `SourceBuffer` in `sequence` mode, which lays them end to end.
 
-**Lock screen.** iOS only sends previous/next/scrub to a page with a playing `<audio>`
-element, and shows that element's time. So a silent clip as long as the current track plays
-alongside the music, kept at the same position and play state.
+Safari accepts a stream only in small amounts (one 6 MB append failed, and 8 MB brought the
+page down), so each track goes in 512 KB chunks (about 25 s of audio). When less than 50 s
+is buffered ahead, played audio older than 10 s is removed and chunks are appended until
+100 s is ahead: one short burst about every 75 s, with the page and Safari's audio process
+idle in between. At most about 3 MB is buffered, whatever the track length.
+
+Measured with PowerLog over an hour of locked playback, the audio codec used about 79 mWh
+with the stream, against 191 mWh with Web Audio.
+
+**Other formats.** MP3, AAC, FLAC, WAV and the rest play one file at a time through the same
+element, with a short gap between tracks. A stream ends at the first track that is not Opus
+(or cannot be read), which then plays as a file; the next Opus track starts a new stream.
+
+**Lock screen.** The `<audio>` element gives the lock screen its controls. In a stream the
+element's clock runs across all tracks, so Attacca sets the lock-screen position per track
+(`mediaSession.setPositionState`) and routes scrub, previous and next to its own player. For
+a stream iOS shows its own 10 s skip back/forward buttons instead of previous/next. Played
+audio is kept for at least 10 s, so skipping back always works. The
+audio session is set to `playback`, so music keeps going when the phone is locked and ignores
+the silent switch.
+
+**Starting audio.** Safari lets a page start audio only from a tap. The tap that opens the
+folder picker plays a moment of silence on the element, so the resumed track and every later
+one can start without another tap.
 
 **Saved state.** In `localStorage`: the picked folder's name, the subfolder being viewed, and
-the playing track and position (saved every 2 s and on pause). Picking the same folder again
-restores both; picking a different folder clears them.
+the playing track and position (saved every 15 s, on track change, on pause and when the
+screen turns off). Picking the same folder again restores both; picking a different folder
+clears them.
 
 **Look.** Black, white and grey only. Dark by default, with a pure black background that lets
 OLED pixels switch off; light when the iPhone is in Light Mode (including Automatic appearance
@@ -88,16 +114,24 @@ during the day).
 |---|---|
 | `index.html` | Markup and styles |
 | `app.js` | Library, navigation, player, lock screen, UI |
+| `opus.js` | Rewraps Ogg Opus as WebM for gapless streaming |
 | `sw.js` | Caches the app's files for offline launch (HTTPS only) |
 | `manifest.webmanifest`, `icons/` | Home Screen app name and icons |
 | `serve.py` | Local test server with caching off |
 
+
 ## Formats
-MP3, AAC/M4A, ALAC, FLAC, Opus, Ogg Vorbis, WAV, AIFF, CAF. Files Safari cannot decode are
-skipped with a message.
+| Format | Playback |
+|---|---|
+| Opus (`.opus`, or `.ogg` / `.oga` holding Opus) | Gapless, streamed |
+| MP3, AAC/M4A, ALAC, FLAC, Ogg Vorbis, WAV, AIFF, CAF, WebM | One file at a time, short gap between tracks |
+
+Files Safari cannot play are skipped with a message.
 
 ## Limits
-- The playing track and the next one are fully decoded in memory, about 10 MB per minute of
-  stereo. Fine for albums and movements; a single file hours long may fail.
-- MP3 and AAC are gapless only when the encoder wrote padding information (LAME/Xing, iTunes).
-  FLAC, WAV, ALAC and Opus are always exact.
+- Gapless only between Opus tracks. A folder that mixes formats has a short gap wherever a
+  non-Opus track starts or ends.
+- Played audio is removed from the stream. Going back more than about 10 s reloads the track
+  from that point, with a brief pause.
+- Each Opus file is read and rewrapped whole (compressed size, about 1.2 MB per minute at
+  160 kbps) before it is fed to the stream in chunks.

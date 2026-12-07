@@ -1,8 +1,8 @@
-// Attacca: plays every audio file in a folder, in file-name order, without gaps.
+// Attacca: plays every audio file in a folder, in file-name order.
 // iPhone web app (Safari, iOS 18.4+). No build step, no dependencies.
 'use strict';
 
-const VERSION = '2.5.6';
+const VERSION = '3.0.0';
 
 // Attacca needs Safari's folder picker, which arrived in iOS 18.4. Since iOS 26 Safari reports
 // at most "iPhone OS 18_6" in its user agent, so newer versions also pass.
@@ -16,7 +16,7 @@ function supportedDevice() {
 
 // ------------------------------------------------------------------ formats
 
-// Only files Safari can decode are listed.
+// Only files Safari can play are listed.
 const TYPES = {
   mp3: 'audio/mpeg', m4a: 'audio/mp4', m4b: 'audio/mp4', mp4: 'audio/mp4', aac: 'audio/aac',
   flac: 'audio/flac', ogg: 'audio/ogg', oga: 'audio/ogg', opus: 'audio/ogg; codecs=opus',
@@ -27,7 +27,14 @@ const PLAYABLE = new Set(Object.keys(TYPES).filter(ext => probe.canPlayType(TYPE
 
 const extension = name => name.slice(name.lastIndexOf('.') + 1).toLowerCase();
 const isAudio = name => name.includes('.') && PLAYABLE.has(extension(name));
+// iCloud Drive's own folder is named com~apple~CloudDocs on disk.
+const folderName = name => name === 'com~apple~CloudDocs' ? 'iCloud Drive' : name;
 const stripExtension = name => name.includes('.') ? name.slice(0, name.lastIndexOf('.')) : name;
+
+// Ogg Opus files are streamed gaplessly (see player). Everything else plays file by file.
+const STREAM_TYPE = 'audio/webm; codecs="opus"';
+const CAN_STREAM = !!window.ManagedMediaSource?.isTypeSupported(STREAM_TYPE);
+const streamable = track => CAN_STREAM && ['opus', 'ogg', 'oga'].includes(extension(track.name));
 
 // Natural order: "Track 2" before "Track 10".
 const collator = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' });
@@ -39,7 +46,7 @@ const byName = (a, b) => collator.compare(a.name, b.name);
 // paths. Build the whole tree once:
 //   folder = { name, key, folders: [folder], tracks: [track], sub: Map(name -> folder) }
 //   track  = { name, title, key, file, folder }
-// key is the path below the picked folder ('/Sub/Track.mp3') and identifies an item
+// key is the path below the picked folder ('/Sub/Track.opus') and identifies an item
 // across visits.
 function buildLibrary(files) {
   const newFolder = (name, key) => ({ name, key, folders: [], tracks: [], sub: new Map() });
@@ -90,7 +97,7 @@ const store = {
     try { return JSON.parse(localStorage.getItem('attacca')) || {}; } catch { return {}; }
   },
   set(patch) {
-    localStorage.setItem('attacca', JSON.stringify({ ...this.get(), ...patch }));
+    try { localStorage.setItem('attacca', JSON.stringify({ ...this.get(), ...patch })); } catch {}
   },
 };
 
@@ -153,77 +160,88 @@ const view = {
 
 // ------------------------------------------------------------------ player
 
-// Gapless playback with Web Audio. Each track is decoded to an AudioBuffer, and the next
-// track is scheduled to start on the exact sample the current one ends. Only the current
-// and next buffers are kept.
+// All sound goes through one <audio> element, so iOS plays it with its native media pipeline:
+// large output buffers, lock-screen controls, Now Playing. (Web Audio, used before 3.0, keeps
+// the audio hardware in a low-latency mode and cost about twice the energy per hour.)
 //
-// iPhone specifics:
-// - The "playback" audio session keeps audio going when the phone is locked and ignores
-//   the silent switch.
-// - Decoding while a track starts makes it stutter, so the next track is decoded a few
-//   seconds in, and a new track waits for any decode still running.
+// Two ways to feed the element:
+// - Stream: a run of consecutive Opus tracks plays as one ManagedMediaSource stream. Each file
+//   is rewrapped from Ogg to WebM (opus.js) and appended to one SourceBuffer in "sequence"
+//   mode, which lays the tracks end to end, so they join without a gap. Data goes in small
+//   chunks just ahead of playback (see CHUNK).
+// - File: any other track plays on its own from its file. There is a short gap after it.
+// A stream ends at the first track it cannot take; that track then plays as a file.
+const audio = new Audio();
+audio.preload = 'auto';
+
+// Runs one SourceBuffer change (appendBuffer or remove) and waits for it to finish.
+function change(buffer, run) {
+  return new Promise((resolve, reject) => {
+    const done = e => {
+      buffer.removeEventListener('updateend', done);
+      buffer.removeEventListener('error', done);
+      e.type === 'error' ? reject(new Error('Safari could not read the stream.')) : resolve();
+    };
+    buffer.addEventListener('updateend', done);
+    buffer.addEventListener('error', done);
+    try { run(); } catch (err) {                 // QuotaExceededError is thrown, not an event
+      buffer.removeEventListener('updateend', done);
+      buffer.removeEventListener('error', done);
+      reject(err);
+    }
+  });
+}
+
+// Safari takes a stream only in small amounts: a single append of about 6 MB fails, and 8 MB
+// brought the page down. So each track's WebM goes in 512 KB chunks (about 25 s of audio).
+// When less than LOW seconds are buffered ahead, played audio older than BEHIND is removed
+// (at chunk boundaries) and chunks are appended until HIGH seconds are ahead. One short burst
+// about every 75 s keeps the page and Safari's audio process idle in between; at most about
+// 3 MB is buffered.
+const CHUNK = 512 * 1024, LOW = 50, HIGH = 100, BEHIND = 10;
+
 const player = {
   queue: [],             // tracks of the folder being played
   index: 0,
-  paused: false,
+  url: '',               // object URL on the <audio> element; empty when nothing is loaded
+  stream: null,          // { source, buffer, spans: Map(index -> {start, end}), next, pending, end, stopAt, filling }
+  gen: 0,                // bumped on every start(); older async work is dropped
   loading: false,
-  ctx: null,
-  gain: null,
-  segments: [],          // scheduled sources; [0] is audible, [1] is the queued next track
-  buffers: new Map(),    // queue index -> Promise<AudioBuffer>
-  decoding: new Set(),   // decodes in flight, including ones no longer wanted
-  gen: 0,                // bumped on every jump; older async work is dropped
-  nextTimer: 0,
-  nextPending: false,
-  fadeEnd: 0,            // context time when the last fade-out ends
-  lastPos: 0,            // last known position, kept if iOS drops the sources
+  lastPos: 0,            // position to show and save while a track loads
   lastSave: 0,
-  clock: { t: -1, at: 0, kicked: 0 },   // watchdog on ctx.currentTime (see checkStalled)
-  stalled: false,        // the context got stuck; the next tap replaces it
+  shown: -1,             // second last drawn on the progress bar
+  unlocked: false,
 
   get track() { return this.queue[this.index] ?? null; },
-  get active() { return this.segments.length > 0 || this.loading; },
-  get duration() { return this.segments[0]?.buf.duration ?? 0; },
+  get active() { return !!this.url; },
+  get playing() { return this.active && !audio.paused; },
+  get span() { return this.stream?.spans.get(this.index) ?? null; },
   get position() {
-    const s = this.segments[0];
-    if (!s) return this.lastPos;
-    return Math.min(s.buf.duration, Math.max(0, this.ctx.currentTime - s.when) + s.offset);
+    if (this.loading || !this.active) return this.lastPos;
+    const s = this.span;
+    return s ? Math.min(Math.max(0, audio.currentTime - s.start), s.end - s.start) : audio.currentTime || 0;
+  },
+  get duration() {
+    if (!this.active) return 0;
+    const s = this.span;
+    if (s) return s.end - s.start;
+    return !this.stream && Number.isFinite(audio.duration) ? audio.duration : 0;
   },
 
-  // Must run inside a tap: Safari only starts audio from one. Never un-pauses.
+  // Must run inside a tap: Safari only lets an element play once a tap has started it. A
+  // moment of silence does that, so later tracks can start without a tap.
   unlock() {
-    if (this.ctx && this.stalled) this.rebuild();
-    if (this.ctx) { if (!this.paused) this.ctx.resume(); return; }
-    try { navigator.audioSession.type = 'playback'; } catch {}
-    this.makeContext();
-    lockScreen.init();
-    setInterval(() => this.tick(), 250);
-  },
-
-  makeContext() {
-    this.ctx = new AudioContext({ latencyHint: 'playback' });
-    this.gain = this.ctx.createGain();
-    this.gain.connect(this.ctx.destination);
-    this.fadeEnd = 0;
-  },
-
-  // A stuck context may never resume, so replace it. Decoded buffers work in any context and
-  // are kept; the track restarts from lastPos on the next start().
-  rebuild() {
-    this.stalled = false;
-    this.gen++;
-    this.stop();
-    this.loading = false;
-    try { this.ctx.close(); } catch {}
-    this.makeContext();
+    try { navigator.audioSession.type = 'playback'; } catch {}   // keep playing when locked
+    if (this.unlocked) return;
+    this.unlocked = true;
+    audio.src = silentWav(0.1);
+    audio.play().catch(() => {});
   },
 
   // ---- controls
 
   play(tracks, i, pos = 0) {
-    this.unlock();
     this.queue = tracks;
-    this.buffers.clear();
     this.start(i, pos);
   },
 
@@ -235,321 +253,281 @@ const player = {
     if (i !== -1) this.play(tracks, i, pos);
   },
 
-  toggle() { this.paused || !this.active ? this.resume() : this.pause(); },
-
-  pause() {
-    if (!this.active) return;
-    this.lastPos = this.position;
-    this.paused = true;
-    this.ctx.suspend();
-    this.save(true);
-    this.changed();
+  toggle() {
+    if (!this.track) return;
+    if (this.loading) { this.gen++; this.unload(); this.loading = false; this.changed(); return; }   // cancel
+    if (!this.active) this.start(this.index, this.lastPos);
+    else if (audio.paused) this.resume();
+    else audio.pause();
   },
 
   resume() {
-    if (!this.track) return;
-    if (this.stalled) this.unlock();
-    if (!this.active) { this.start(this.index, this.lastPos); return; }
-    this.paused = false;
-    this.ctx.resume();
-    this.changed();
+    audio.play().catch(err => {
+      if (err.name === 'NotAllowedError') ui.toast('Tap Play to start the music.');
+    });
   },
 
-  next() { this.queue[this.index + 1] ? this.start(this.index + 1) : this.finish(); },
+  next() { this.jump(this.index + 1); },
 
   previous() {
     if (this.position > 3 || this.index === 0) this.seek(0);
-    else this.start(this.index - 1);
+    else this.jump(this.index - 1);
+  },
+
+  // Within a stream, move to a track already in the buffer; otherwise start afresh from it.
+  jump(i) {
+    if (!this.queue[i]) { this.finish(); return; }
+    const s = this.stream?.spans.get(i);
+    if (s && this.inBuffer(s.start)) {
+      audio.currentTime = s.start;
+      this.index = i;
+      this.lastPos = 0;
+      this.changed();
+      this.fill();
+    } else {
+      this.start(i);
+    }
   },
 
   seek(t) {
-    const s = this.segments[0];
-    if (!s) return;
-    this.gen++;
-    this.stop();
-    this.lastPos = Math.max(0, Math.min(t, s.buf.duration - 0.05));
-    this.schedule(s.i, s.buf, this.lastPos, this.startTime());
+    if (this.loading || !this.active) { this.lastPos = t; ui.renderProgress(); return; }   // applied on start
+    const s = this.span;
+    const at = (s?.start ?? 0) + t;
+    const b = this.stream?.buffer.buffered;
+    if (s && b?.length && at < b.start(0)) { this.start(this.index, t); return; }   // already removed
+    audio.currentTime = at;                      // ahead of the data: the stream catches up
     this.changed();
+    this.fill();
   },
 
-  // ---- internals
-
-  decode(i) {
-    if (!this.buffers.has(i)) {
-      const p = this.queue[i].file.arrayBuffer().then(bytes => this.ctx.decodeAudioData(bytes));
-      const done = () => this.decoding.delete(p);
-      this.decoding.add(p);
-      p.then(done, done);
-      this.buffers.set(i, p);
-    }
-    return this.buffers.get(i);
-  },
-
-  keepBuffers(i) {
-    for (const k of this.buffers.keys()) if (k !== i && k !== i + 1) this.buffers.delete(k);
-  },
+  // ---- loading
 
   async start(i, pos = 0) {
     const g = ++this.gen;
-    this.stop();
+    this.unload();
     if (!this.queue[i]) { this.finish(); return; }
-    Object.assign(this, { index: i, loading: true, paused: false, lastPos: pos });
-    this.keepBuffers(i);
-    this.ctx.resume();
+    Object.assign(this, { index: i, lastPos: pos, loading: true });
     this.changed();
-    let buf;
-    try {
-      buf = await this.decode(i);
-      await Promise.allSettled([...this.decoding]);
-    } catch (err) {
+    const streamed = streamable(this.track) && await this.openStream(i, g);
+    if (g !== this.gen) return;
+    if (!streamed) {
+      await this.openFile(i, g);
       if (g !== this.gen) return;
-      this.buffers.delete(i);
-      ui.toast(`Skipped "${this.queue[i].title}": ${errorText(err)}`);
-      this.start(i + 1);
-      return;
     }
-    if (g !== this.gen) return;
-    this.loading = false;
-    this.schedule(i, buf, pos < buf.duration - 1 ? pos : 0, this.startTime());
-    this.changed();
+    // A position saved at the very end of a track continues with the next one.
+    if (this.duration && this.lastPos >= this.duration - 1) { this.start(i + 1); return; }
+    if (this.lastPos) audio.currentTime = (this.span?.start ?? 0) + this.lastPos;
+    this.resume();
+    this.fill();
   },
 
-  schedule(i, buf, offset, when) {
-    const src = this.ctx.createBufferSource();
-    src.buffer = buf;
-    src.connect(this.gain);
-    src.start(when, offset);
-    const seg = { i, buf, src, when, offset };
-    src.onended = () => this.ended(seg);
-    this.segments.push(seg);
-    if (this.segments.length === 1) this.decodeNextLater();
+  // Resolves true once track i has started loading into a stream, false if it cannot be streamed.
+  async openStream(i, g) {
+    this.unload();
+    const source = new ManagedMediaSource();
+    audio.disableRemotePlayback = true;          // ManagedMediaSource requires it without an AirPlay source
+    this.setSource(URL.createObjectURL(source));
+    await new Promise(resolve => source.addEventListener('sourceopen', resolve, { once: true }));
+    if (g !== this.gen) return false;
+    const buffer = source.addSourceBuffer(STREAM_TYPE);
+    buffer.mode = 'sequence';
+    const s = { source, buffer, spans: new Map(), next: i, pending: null, end: 0, marks: [], stopAt: -1, filling: null, again: false };
+    this.stream = s;
+    source.addEventListener('startstreaming', () => this.fill());   // iOS wants more data
+    await this.fill();
+    if (g !== this.gen) return false;
+    if (s.spans.has(i)) return true;
+    this.unload();
+    return false;
   },
 
-  // Start a little ahead of now and after any fade-out, at full volume.
-  startTime() {
-    const t = Math.max(this.ctx.currentTime + 0.05, this.fadeEnd + 0.01);
-    this.gain.gain.setValueAtTime(1, t);
-    return t;
+  async openFile(i, g) {
+    audio.disableRemotePlayback = false;
+    this.setSource(URL.createObjectURL(this.queue[i].file));
+    await new Promise(resolve => {
+      if (audio.readyState >= 1) { resolve(); return; }
+      audio.addEventListener('loadedmetadata', resolve, { once: true });
+      audio.addEventListener('error', resolve, { once: true });
+    });
   },
 
-  // Decode the next track a few seconds into this one, not while it is starting.
-  decodeNextLater() {
-    clearTimeout(this.nextTimer);
-    const s = this.segments[0], g = this.gen;
-    if (!this.queue[s.i + 1]) return;
-    const wait = Math.min(8, (s.buf.duration - s.offset) / 3);
-    this.nextTimer = setTimeout(() => { if (g === this.gen) this.queueNext(); }, wait * 1000);
-  },
-
-  // Decode the next playable track and schedule it on the sample the current one ends.
-  async queueNext() {
-    const cur = this.segments[0];
-    if (!cur || this.segments.length > 1 || this.nextPending) return;
-    const g = this.gen;
-    this.nextPending = true;
-    let j = cur.i + 1, buf = null;
-    for (; this.queue[j]; j++) {
-      try { buf = await this.decode(j); break; }
-      catch (err) {
-        if (g !== this.gen) return;
-        this.buffers.delete(j);
-        ui.toast(`Skipped "${this.queue[j].title}": ${errorText(err)}`);
+  // Keeps the stream fed: one feed step at a time, until there is nothing to do. Called when
+  // the buffer ahead runs low, on iOS's startstreaming, and after starts, seeks and jumps.
+  fill() {
+    const s = this.stream;
+    if (!s) return Promise.resolve();
+    if (s.filling) { s.again = true; return s.filling; }
+    s.filling = (async () => {
+      try {
+        do {
+          s.again = false;
+          while (this.stream === s && await this.feed(s)) {}
+        } while (s.again && this.stream === s);
+      } finally {
+        s.filling = null;
       }
-    }
-    if (g !== this.gen) return;
-    this.nextPending = false;
-    if (!buf) return;
-    const now = this.segments[0];
-    if (now) {
-      const end = now.when + now.buf.duration - now.offset;
-      this.schedule(j, buf, 0, Math.max(end, this.ctx.currentTime + 0.02));
-    } else {
-      // The current track ended while this one was decoding.
-      Object.assign(this, { index: j, loading: false, lastPos: 0 });
-      this.schedule(j, buf, 0, this.startTime());
-      this.changed();
-    }
+    })();
+    return s.filling;
   },
 
-  ended(seg) {
-    const k = this.segments.indexOf(seg);
-    if (k === -1) return;
-    this.segments.splice(k, 1);
-    if (this.segments.length) { this.advance(); return; }
-    if (this.nextPending) { this.loading = true; this.changed(); return; }
-    if (this.queue[seg.i + 1]) { this.start(seg.i + 1); return; }   // the decode timer never ran
-    this.finish();
-  },
+  // One step: remove played audio, or append the next chunk. Returns false when there is
+  // nothing to do for now.
+  async feed(s) {
+    const now = audio.currentTime, b = s.buffer.buffered;
+    const done = () => {                         // no more tracks for this stream
+      if (s.source.readyState === 'open' && !s.buffer.updating) s.source.endOfStream();
+      return false;
+    };
 
-  // The queued next track has become audible.
-  advance() {
-    Object.assign(this, { index: this.segments[0].i, lastPos: 0 });
-    this.keepBuffers(this.index);
-    this.decodeNextLater();
-    this.changed();
-  },
-
-  // Safari's AudioContext can stop its clock while the page thinks it is playing: after the
-  // app has been closed for a while, the first track can sit at 0:00 with no sound while
-  // ctx.state still says "running" and the lock screen (the silent <audio>) runs on. A pause
-  // and play cures it, so the watchdog does the same: if the clock has not moved for 1 s, it
-  // suspends and resumes the context. If the clock is still stuck 2 s later, it pauses and
-  // asks for a tap, which replaces the context.
-  checkStalled() {
-    const c = this.clock, now = Date.now(), t = this.ctx.currentTime;
-    if (!this.segments.length || this.paused || t !== c.t) {
-      Object.assign(c, { t, at: now, kicked: 0 });
-      return;
+    if (s.stopAt >= 0) return false;            // complete; a remove() now would reopen it
+    const ahead = s.end - now;
+    if (ahead >= HIGH || (s.source.streaming === false && ahead >= 5)) return false;
+    // Remove played audio first, up to the last chunk boundary at least BEHIND s back.
+    const cut = s.marks.filter(m => m <= now - BEHIND).at(-1);
+    if (cut !== undefined && b.length && b.start(0) < cut - 1) {
+      s.marks = s.marks.filter(m => m > cut);
+      try { await change(s.buffer, () => s.buffer.remove(0, cut)); } catch {}
+      return this.stream === s;
     }
-    if (!c.kicked) {
-      if (now - c.at >= 1000) { c.kicked = now; this.kick(); }
-      return;
+
+    if (!s.pending) {                            // next track: read and rewrap it
+      const k = s.next, track = this.queue[k];
+      let r = null;
+      if (track && streamable(track)) {
+        try { r = opusToWebm(new Uint8Array(await track.file.arrayBuffer())); }
+        catch {}
+      }
+      if (this.stream !== s) return false;
+      if (!r) { s.stopAt = k; return done(); }
+      s.pending = { k, data: r.webm, at: 0 };
+      s.spans.set(k, { start: s.end, end: s.end + r.seconds });   // end is exact once loaded
     }
-    if (now - c.kicked < 2000) return;
-    Object.assign(c, { at: now, kicked: 0 });
-    this.pause();
-    this.stalled = true;
-    ui.toast('Safari\'s audio did not start. Tap Play to restart it.');
+
+    const p = s.pending, chunk = p.data.subarray(p.at, p.at + CHUNK);
+    try {
+      await change(s.buffer, () => s.buffer.appendBuffer(chunk));
+    } catch (err) {
+      if (this.stream !== s) return false;
+      if (err.name === 'QuotaExceededError') return false;   // full: retried as playback moves on
+      s.stopAt = p.at ? p.k + 1 : p.k;          // Safari rejected the data: play it as a file
+      if (!p.at) s.spans.delete(p.k);
+      s.pending = null;
+      return done();
+    }
+    if (this.stream !== s) return false;
+    p.at += chunk.length;
+    const nb = s.buffer.buffered;
+    if (nb.length) s.end = nb.end(nb.length - 1);
+    s.marks.push(s.end);                         // a clean place to cut later
+    if (p.at >= p.data.length) {
+      s.spans.get(p.k).end = s.end;
+      s.next = p.k + 1;
+      s.pending = null;
+    }
+    return true;
   },
 
-  // What a manual pause and play does to the context, without touching the play state.
-  kick() {
-    const ctx = this.ctx;
-    ctx.suspend()
-      .then(() => { if (ctx === this.ctx && !this.paused) return ctx.resume(); })
-      .catch(() => {});
+  inBuffer(t) {
+    const b = this.stream?.buffer.buffered;
+    if (!b) return false;
+    for (let i = 0; i < b.length; i++) if (t >= b.start(i) && t < b.end(i)) return true;
+    return false;
   },
 
-  tick() {
-    this.checkStalled();
-    if (this.segments.length > 1 && this.ctx.currentTime >= this.segments[1].when) {
-      this.segments.shift();
-      this.advance();
-    }
-    if (this.segments.length) this.lastPos = this.position;
-    if (!this.paused) this.save();
-    ui.renderProgress();
+  setSource(url) {
+    const old = this.url;
+    this.url = url;
+    audio.src = url;
+    if (old) URL.revokeObjectURL(old);
   },
 
-  // Stop everything with a 40 ms fade (an instant cut clicks).
-  stop() {
-    clearTimeout(this.nextTimer);
-    this.nextPending = false;
-    if (!this.segments.length) return;
-    const now = this.ctx.currentTime, g = this.gain.gain;
-    g.cancelScheduledValues(now);
-    g.setValueAtTime(g.value, now);
-    g.linearRampToValueAtTime(0, now + 0.04);
-    this.fadeEnd = now + 0.05;
-    for (const s of this.segments) {
-      s.src.onended = null;
-      s.src.stop(this.fadeEnd);
-    }
-    this.segments = [];
+  unload() {
+    this.stream = null;
+    if (!this.url) return;
+    audio.pause();
+    audio.removeAttribute('src');
+    audio.load();
+    URL.revokeObjectURL(this.url);
+    this.url = '';
   },
 
   // Stop and forget the queue: the player bar goes back to its "tap a track" hint.
   reset() {
-    if (!this.ctx) return;
     this.gen++;
-    this.stop();
-    this.buffers.clear();
-    Object.assign(this, { queue: [], index: 0, loading: false, paused: false, lastPos: 0 });
+    this.unload();
+    Object.assign(this, { queue: [], index: 0, loading: false, lastPos: 0 });
     this.changed();
   },
 
   finish() {
     this.gen++;
-    this.stop();
+    this.unload();
     if (this.index >= this.queue.length - 1) store.set({ playing: null });   // folder done
-    Object.assign(this, { loading: false, paused: false, lastPos: 0 });
+    Object.assign(this, { loading: false, lastPos: 0 });
     this.changed();
   },
 
-  // Remember the track and position, at most every 2 s unless forced.
+  // ---- <audio> events
+
+  onTime() {
+    // In a stream, the track changes when playback crosses into the next span.
+    const s = this.stream;
+    if (s && !this.loading) {
+      const t = audio.currentTime;
+      for (const [k, span] of s.spans) {
+        if (k !== this.index && t >= span.start && t < span.end) {
+          this.index = k;
+          this.changed();
+          this.save(true);
+          break;
+        }
+      }
+      if (s.stopAt < 0 && !s.filling && s.end - t < LOW) this.fill();
+    }
+    if (!this.loading) this.lastPos = this.position;
+    this.save();
+    const second = Math.floor(this.position);
+    if (second !== this.shown && !document.hidden) {
+      this.shown = second;
+      ui.renderProgress();
+    }
+  },
+
+  onEnded() {
+    if (!this.active) return;                    // the unlock clip
+    const s = this.stream;
+    this.start(s && s.stopAt >= 0 ? s.stopAt : this.index + 1);
+  },
+
+  onError() {
+    if (!this.active || !audio.error) return;   // the unlock clip, or a source being replaced
+    const t = this.track;
+    ui.toast(`Skipped "${t.title}": ${errorText(audio.error)}`);
+    this.start(this.index + 1);
+  },
+
+  // Remember the track and position, at most every 15 s unless forced.
   save(force = false) {
-    if (!this.track || !this.segments.length) return;
-    if (!force && Date.now() - this.lastSave < 2000) return;
+    if (!this.track || !this.active) return;
+    if (!force && Date.now() - this.lastSave < 15000) return;
     this.lastSave = Date.now();
     store.set({ playing: { key: this.track.key, pos: Math.floor(this.position) } });
   },
 
   changed() {
-    lockScreen.update();
+    session.update();
     ui.renderPlayer();
   },
 };
 
-// ------------------------------------------------------------------ lock screen
+audio.addEventListener('timeupdate', () => player.onTime());
+audio.addEventListener('playing', () => { player.loading = false; player.changed(); });
+audio.addEventListener('pause', () => { player.save(true); player.changed(); });
+audio.addEventListener('seeked', () => player.changed());
+audio.addEventListener('ended', () => player.onEnded());
+audio.addEventListener('error', () => player.onError());
 
-// iOS only sends lock-screen previous/next/scrub to a page with a playing <audio> element,
-// and shows that element's time. So a silent clip as long as the current track plays
-// alongside the music, kept at the same position and play state.
-const lockScreen = {
-  el: null,
-  length: 0,
-  swapping: false,
-
-  init() {
-    this.el = new Audio(silentWav(1));
-    this.length = 1;
-    this.el.play().catch(() => {});
-    // iOS may pause or play the clip itself; the music follows.
-    this.el.onpause = () => {
-      if (!this.swapping && !this.el.ended && !player.paused && player.segments.length) player.pause();
-    };
-    this.el.onplay = () => {
-      if (!this.swapping && player.paused) player.resume();
-    };
-    const on = (action, fn) => { try { navigator.mediaSession.setActionHandler(action, fn); } catch {} };
-    on('play', () => player.resume());
-    on('pause', () => player.pause());
-    on('previoustrack', () => player.previous());
-    on('nexttrack', () => player.next());
-    on('seekto', e => player.seek(e.seekTime));
-  },
-
-  update() {
-    if (!this.el) return;
-    const t = player.track, session = navigator.mediaSession;
-    if (!t || !player.active) {
-      session.metadata = null;
-      this.el.pause();
-      return;
-    }
-    if (session.metadata?.title !== t.title) {
-      session.metadata = new MediaMetadata({
-        title: t.title, album: t.folder.name, artist: 'Attacca',
-        artwork: [{ src: 'icons/icon-512.png', sizes: '512x512', type: 'image/png' }],
-      });
-    }
-    this.sync();
-  },
-
-  sync() {
-    const s = player.segments[0];
-    if (!s) return;
-    const length = s.buf.duration + 0.25;          // a hair longer, so it never ends first
-    if (Math.abs(this.length - length) > 0.1) {
-      this.swapping = true;
-      URL.revokeObjectURL(this.el.src);
-      this.el.src = silentWav(length);
-      this.length = length;
-      const done = () => { this.swapping = false; };
-      this.el.addEventListener('loadedmetadata', () => {
-        this.el.currentTime = player.position;
-        (player.paused ? Promise.resolve(this.el.pause()) : this.el.play()).catch(() => {}).finally(done);
-      }, { once: true });
-      this.el.addEventListener('error', done, { once: true });
-      return;
-    }
-    if (this.swapping) return;
-    if (Math.abs(this.el.currentTime - player.position) > 1) this.el.currentTime = player.position;
-    if (player.paused !== this.el.paused) player.paused ? this.el.pause() : this.el.play().catch(() => {});
-  },
-};
-
-// Silent WAV of the given length: 8 kHz, 8-bit mono, 8 KB per second.
+// Silent WAV of the given length, used once to unlock the <audio> element.
 function silentWav(seconds) {
   const rate = 8000, n = Math.ceil(rate * seconds);
   const buf = new ArrayBuffer(44 + n), v = new DataView(buf);
@@ -563,10 +541,39 @@ function silentWav(seconds) {
 }
 
 function errorText(err) {
-  if (err?.name === 'EncodingError' || err?.name === 'NotSupportedError') return 'Safari cannot play this file.';
-  if (err?.name === 'NotReadableError' || err?.name === 'NotFoundError') return 'the file could not be read.';
-  return err?.message || String(err);
+  if (err?.code === 4 || err?.name === 'NotSupportedError') return 'Safari cannot play this file.';
+  if (err?.code === 2 || err?.name === 'NotReadableError' || err?.name === 'NotFoundError') return 'the file could not be read.';
+  return err?.message || 'Safari could not play it.';
 }
+
+// ------------------------------------------------------------------ lock screen
+
+// The <audio> element gives the lock screen its controls. In a stream the element's time runs
+// across all tracks, so the position shown is set per track here, and previous/next/scrub are
+// routed to the player.
+const session = {
+  init() {
+    const on = (action, fn) => { try { navigator.mediaSession.setActionHandler(action, fn); } catch {} };
+    on('previoustrack', () => player.previous());
+    on('nexttrack', () => player.next());
+    on('seekto', e => player.seek(e.seekTime));
+  },
+
+  update() {
+    const ms = navigator.mediaSession, t = player.track;
+    if (!ms) return;
+    if (!t || !player.active) { ms.metadata = null; return; }
+    if (ms.metadata?.title !== t.title) {
+      ms.metadata = new MediaMetadata({
+        title: t.title, album: folderName(t.folder.name), artist: 'Attacca',
+        artwork: [{ src: 'icons/icon-512.png', sizes: '512x512', type: 'image/png' }],
+      });
+    }
+    const d = player.duration;
+    if (!d) return;
+    try { ms.setPositionState({ duration: d, position: Math.min(player.position, d), playbackRate: 1 }); } catch {}
+  },
+};
 
 // ------------------------------------------------------------------ UI
 
@@ -639,7 +646,8 @@ const ui = {
   },
 
   renderStart() {
-    const last = store.get().root;
+    const saved = store.get();
+    const last = saved.root && [saved.root, ...(saved.path ?? [])].map(folderName).join(' : ');
     this.setHeader(false);
     // The Home Screen tip is left out when Attacca is already running from the Home Screen.
     const tips = [
@@ -696,7 +704,7 @@ const ui = {
   },
 
   renderCrumbs() {
-    const names = [view.root.name, ...view.path.map(f => f.name)];
+    const names = [view.root.name, ...view.path.map(f => f.name)].map(folderName);
     $('#crumbs').replaceChildren(...names.flatMap((name, depth) => {
       const last = depth === names.length - 1;
       const crumb = last
@@ -729,7 +737,7 @@ const ui = {
     $('#now-name').textContent = t ? t.name : 'Tap a track in the list above to start playing the music.';
     $('#now-index').textContent = t ? `${player.index + 1} of ${player.queue.length}` : '';
     $('#loading').hidden = !player.loading;
-    const playing = player.active && !player.paused;
+    const playing = player.playing || player.loading;
     $('#play').classList.toggle('playing', playing);
     $('#play').setAttribute('aria-label', playing ? 'Pause' : 'Play');
     this.markPlaying();
@@ -804,7 +812,7 @@ $('#picker').onchange = e => {
   }
   const library = buildLibrary(files);
   if (!library.folders.length && !library.tracks.length) {
-    ui.toast(`"${library.name}" has no audio files Attacca can play.`);
+    ui.toast(`"${folderName(library.name)}" has no audio files Attacca can play.`);
     return;
   }
   view.open(library);
@@ -833,8 +841,12 @@ $('#toast').onclick = () => { $('#toast').hidden = true; };
 addEventListener('popstate', e => { if (view.root) view.onPopState(e.state); });
 addEventListener('resize', () => fitNames());
 addEventListener('pagehide', () => player.save(true));
-document.addEventListener('visibilitychange', () => { if (document.hidden) player.save(true); });
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) player.save(true);
+  else ui.renderProgress();                      // not drawn while the screen was off
+});
 
+session.init();
 if (supportedDevice()) ui.renderStart(); else ui.renderUnsupported();
 
 if ('serviceWorker' in navigator && location.protocol === 'https:') {
