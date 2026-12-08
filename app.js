@@ -2,7 +2,7 @@
 // iPhone web app (Safari, iOS 18.4+). No build step, no dependencies.
 'use strict';
 
-const VERSION = '3.0.0';
+const VERSION = '3.0.1';
 
 // Attacca needs Safari's folder picker, which arrived in iOS 18.4. Since iOS 26 Safari reports
 // at most "iPhone OS 18_6" in its user agent, so newer versions also pass.
@@ -734,7 +734,13 @@ const ui = {
     $('#player').classList.toggle('idle', !t);
     document.body.classList.toggle('with-player', shown);
     for (const id of ['#prev', '#play', '#next']) $(id).disabled = !t;
-    $('#now-name').textContent = t ? t.name : 'Tap a track in the list above to start playing the music.';
+    // Before the first track, the hint fits the folder on screen: tracks, only subfolders, or
+    // nothing at all (the list then says so itself).
+    const f = view.root && view.folder;
+    const hint = !f || f.tracks.length ? 'Tap a track in the list above to start playing the music.'
+      : f.folders.length ? 'Open a folder above to see its tracks.'
+      : '';
+    $('#now-name').textContent = t ? t.name : hint;
     $('#now-index').textContent = t ? `${player.index + 1} of ${player.queue.length}` : '';
     $('#loading').hidden = !player.loading;
     const playing = player.playing || player.loading;
