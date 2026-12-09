@@ -1,6 +1,6 @@
 # Attacca
 
-**[What is Attacca?](https://jagmsingh.com/Attacca-Doc/Attacca.html)** - overview, screenshot and install steps.
+**[What is Attacca?](https://jagmsingh.com/Attacca/Attacca.html)** - overview, screenshot and install steps.
 
 *attacca* (It.): go straight into the next movement without a pause.
 
