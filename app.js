@@ -2,7 +2,7 @@
 // iPhone web app (Safari, iOS 18.4+). No build step, no dependencies.
 'use strict';
 
-const VERSION = '3.0.1';
+const VERSION = '3.0.2';
 
 // Attacca needs Safari's folder picker, which arrived in iOS 18.4. Since iOS 26 Safari reports
 // at most "iPhone OS 18_6" in its user agent, so newer versions also pass.
@@ -622,7 +622,7 @@ const fitNames = (rows = document.querySelectorAll('.row')) => {
 
 // Opens in a new tab: from the Home Screen app, a same-tab link would replace the player.
 const aboutLink = () => el('a', {
-  className: 'about', href: 'https://jagmsingh.com/Attacca/Attacca.html', target: '_blank', rel: 'noopener',
+  className: 'about', href: 'https://jagmsingh.com/Attacca-Doc/Attacca.html', target: '_blank', rel: 'noopener',
   textContent: 'What is Attacca?',
 });
 
@@ -662,7 +662,7 @@ const ui = {
             ? `The previous Folder was ${last}. Tap Open to continue where you left off.`
             : 'Pick a folder in iCloud Drive or On My iPhone, then tap Open.' })),
         el('section', { className: 'install' },
-          el('h2', { textContent: 'Install on the iPhone' }),
+          el('h2', { textContent: navigator.standalone ? 'Play music offline' : 'Install on the iPhone' }),
           el('ul', {}, ...tips.map(([how, why]) => el('li', {}, el('b', { textContent: how }), `, ${why}`)))),
         aboutLink()),
       el('div', { className: 'version', textContent: `Attacca ${VERSION}` }));
