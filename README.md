@@ -4,8 +4,8 @@
 
 *attacca* (It.): go straight into the next movement without a pause.
 
-An iPhone web app that plays every audio file in a folder, in file-name order. Opus tracks
-play with no gap between them. Files stay on the phone; nothing is uploaded.
+An iPhone web app that plays every audio file in a folder, from iCloud Drive or the phone,
+start to finish in file-name order. Files stay on the phone; nothing is uploaded.
 
 Plain HTML, CSS and JavaScript. No build step, no dependencies.
 
@@ -69,30 +69,14 @@ of output buffer). Measured with iOS PowerLog over an hour of locked playback th
 speaker, the audio codec used about 190 mWh with Web Audio and about 75 mWh with `<audio>`,
 for the same Opus files.
 
-**Gapless Opus.** A run of consecutive Opus tracks plays as one `ManagedMediaSource` stream.
-Safari's stream accepts Opus only in WebM, so `opusToWebm()` (`opus.js`) rewraps each Ogg
-file as WebM: the Opus packets are copied unchanged, and the encoder's start delay and end
-padding are recorded (`CodecDelay`, `DiscardPadding`) so the player can trim them. The
-tracks go into one `SourceBuffer` in `sequence` mode, which lays them end to end.
+**File by file.** Each track plays from its own file. When it ends, the next one is loaded,
+so there is a short gap between tracks. Version 3.0 also streamed Opus tracks gaplessly
+through `ManagedMediaSource`, rewrapping each Ogg file as WebM. That depended on
+undocumented Safari limits (a single 6 MB append failed, and 8 MB took the page down), so
+3.1 dropped it in favour of the simplest path Safari has.
 
-Safari accepts a stream only in small amounts (one 6 MB append failed, and 8 MB brought the
-page down), so each track goes in 512 KB chunks (about 25 s of audio). When less than 50 s
-is buffered ahead, played audio older than 10 s is removed and chunks are appended until
-100 s is ahead: one short burst about every 75 s, with the page and Safari's audio process
-idle in between. At most about 3 MB is buffered, whatever the track length.
-
-Measured with PowerLog over an hour of locked playback, the audio codec used about 79 mWh
-with the stream, against 191 mWh with Web Audio.
-
-**Other formats.** MP3, AAC, FLAC, WAV and the rest play one file at a time through the same
-element, with a short gap between tracks. A stream ends at the first track that is not Opus
-(or cannot be read), which then plays as a file; the next Opus track starts a new stream.
-
-**Lock screen.** The `<audio>` element gives the lock screen its controls. In a stream the
-element's clock runs across all tracks, so Attacca sets the lock-screen position per track
-(`mediaSession.setPositionState`) and routes scrub, previous and next to its own player. For
-a stream iOS shows its own 10 s skip back/forward buttons instead of previous/next. Played
-audio is kept for at least 10 s, so skipping back always works. The
+**Lock screen.** The `<audio>` element gives the lock screen its controls and position.
+Previous, next and scrub are routed to Attacca's player, which moves through the folder. The
 audio session is set to `playback`, so music keeps going when the phone is locked and ignores
 the silent switch.
 
@@ -114,24 +98,14 @@ during the day).
 |---|---|
 | `index.html` | Markup and styles |
 | `app.js` | Library, navigation, player, lock screen, UI |
-| `opus.js` | Rewraps Ogg Opus as WebM for gapless streaming |
 | `sw.js` | Caches the app's files for offline launch (HTTPS only) |
 | `manifest.webmanifest`, `icons/` | Home Screen app name and icons |
 | `serve.py` | Local test server with caching off |
 
 
 ## Formats
-| Format | Playback |
-|---|---|
-| Opus (`.opus`, or `.ogg` / `.oga` holding Opus) | Gapless, streamed |
-| MP3, AAC/M4A, ALAC, FLAC, Ogg Vorbis, WAV, AIFF, CAF, WebM | One file at a time, short gap between tracks |
-
-Files Safari cannot play are skipped with a message.
+MP3, AAC/M4A, ALAC, FLAC, Opus, Ogg Vorbis, WAV, AIFF, CAF and WebM: whatever Safari can play.
+Files it cannot play are skipped with a message.
 
 ## Limits
-- Gapless only between Opus tracks. A folder that mixes formats has a short gap wherever a
-  non-Opus track starts or ends.
-- Played audio is removed from the stream. Going back more than about 10 s reloads the track
-  from that point, with a brief pause.
-- Each Opus file is read and rewrapped whole (compressed size, about 1.2 MB per minute at
-  160 kbps) before it is fed to the stream in chunks.
+- A short gap between tracks, while the next file loads.
