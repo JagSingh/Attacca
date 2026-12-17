@@ -2,7 +2,7 @@
 // iPhone web app (Safari, iOS 18.4+). No build step, no dependencies.
 'use strict';
 
-const VERSION = '3.1.0';
+const VERSION = '3.1.1';
 
 // Attacca needs Safari's folder picker, which arrived in iOS 18.4. Since iOS 26 Safari reports
 // at most "iPhone OS 18_6" in its user agent, so newer versions also pass.
@@ -174,6 +174,7 @@ const player = {
   lastPos: 0,            // position to show and save while a track loads
   lastSave: 0,
   shown: -1,             // second last drawn on the progress bar
+  watchdog: 0,           // timer that ends a load that never starts playing
   unlocked: false,
 
   get track() { return this.queue[this.index] ?? null; },
@@ -213,15 +214,18 @@ const player = {
 
   toggle() {
     if (!this.track) return;
-    if (this.loading) { this.gen++; this.unload(); this.loading = false; this.changed(); return; }   // cancel
+    if (this.loading) { this.halt(); return; }   // stays loaded, so the next tap plays it
     if (!this.active) this.start(this.index, this.lastPos);
     else if (audio.paused) this.resume();
     else audio.pause();
   },
 
   resume() {
+    const g = this.gen;
     audio.play().catch(err => {
-      if (err.name === 'NotAllowedError') ui.toast('Tap Play to start the music.');
+      if (g !== this.gen || err.name === 'AbortError') return;   // replaced by a newer start
+      if (err.name === 'NotAllowedError') this.stuck('Tap Play to start the music.');
+      else if (this.loading) this.stuck('The track did not start. Tap Play to try again.');
     });
   },
 
@@ -247,6 +251,7 @@ const player = {
     Object.assign(this, { index: i, lastPos: pos, loading: true });
     this.changed();
     this.setSource(URL.createObjectURL(this.track.file));
+    this.watch(g);
     await new Promise(resolve => {
       audio.addEventListener('loadedmetadata', resolve, { once: true });
       audio.addEventListener('error', resolve, { once: true });   // onError moves on
@@ -255,7 +260,40 @@ const player = {
     // A position saved at the very end of a track continues with the next one.
     if (this.lastPos && this.duration && this.lastPos >= this.duration - 1) { this.start(i + 1); return; }
     if (this.lastPos) audio.currentTime = this.lastPos;
-    this.resume();
+    if (this.loading) this.resume();             // not if a tap or the watchdog paused it
+  },
+
+  // The spinner only clears on the element's "playing" event, so a play that never starts
+  // would spin forever. That happens after the app has been closed for a while (for example
+  // after a Bluetooth route change paused it): the track and position come back, but Safari
+  // leaves play() pending. After 4 s the watchdog does what a manual pause and play does; if
+  // the track is still not playing 4 s later, it pauses it where it is and asks for a tap.
+  // That tap calls play() inside the tap, which Safari honours.
+  watch(g) {
+    clearTimeout(this.watchdog);
+    const check = kicked => {
+      if (g !== this.gen || !this.loading) return;
+      if (!kicked) {
+        if (audio.readyState >= 1) { audio.pause(); this.resume(); }   // metadata is in
+        this.watchdog = setTimeout(() => check(true), 4000);
+        return;
+      }
+      this.stuck('The track did not start. Tap Play to start it.');
+    };
+    this.watchdog = setTimeout(() => check(false), 4000);
+  },
+
+  // Stop a load in place: paused at its position, no spinner.
+  halt() {
+    clearTimeout(this.watchdog);
+    this.loading = false;
+    audio.pause();
+    this.changed();
+  },
+
+  stuck(message) {
+    this.halt();
+    ui.toast(message);
   },
 
   setSource(url) {
