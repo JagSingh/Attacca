@@ -113,7 +113,7 @@
   #play { width: 40px; height: 40px; padding: 4px; }
   #play .pause, #play.playing .play { display: none; }
   #play.playing .pause { display: block; }
-  #loading { width: 18px; height: 18px; border-radius: 50%; border: 2px solid var(--line); border-top-color: var(--muted);
+  #starting { width: 18px; height: 18px; border-radius: 50%; border: 2px solid var(--line); border-top-color: var(--muted);
     animation: spin .8s linear infinite; }
   #reading { flex: none; display: flex; align-items: center; gap: 6px; font-size: 13px; color: var(--muted); }
   #reading .spinner { width: 14px; height: 14px; border-radius: 50%; border: 2px solid var(--line);
@@ -152,7 +152,7 @@
     </div>
     <div class="controls">
       <span id="now-index"></span>
-      <span id="loading" hidden></span>
+      <span id="starting" hidden aria-label="Starting"></span>
       <button id="prev" aria-label="Previous"><svg viewBox="0 0 24 24"><path d="M6 5h2v14H6zM20 5v14L9 12z"/></svg></button>
       <button id="play" aria-label="Play">
         <svg class="play" viewBox="0 0 24 24"><path d="M7 4.5v15L19.5 12z"/></svg>

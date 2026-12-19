@@ -2,19 +2,21 @@
 // iPhone web app (Safari, iOS 18.4+). No build step, no dependencies.
 'use strict';
 
-const VERSION = '3.1.1';
+const VERSION = '3.2.0';
+
+// ------------------------------------------------------------------ platform
 
 // Attacca needs Safari's folder picker, which arrived in iOS 18.4. Since iOS 26 Safari reports
 // at most "iPhone OS 18_6" in its user agent, so newer versions also pass.
 const MIN_IOS = [18, 4];
 function supportedDevice() {
   const m = navigator.userAgent.match(/iPhone OS (\d+)_(\d+)/);
-  if (!m) return false;                                  // not an iPhone
+  if (!m) return false;                                    // not an iPhone
   const [major, minor] = [+m[1], +m[2]];
   return major > MIN_IOS[0] || (major === MIN_IOS[0] && minor >= MIN_IOS[1]);
 }
 
-// ------------------------------------------------------------------ formats
+// ------------------------------------------------------------------ files
 
 // Only files Safari can play are listed.
 const TYPES = {
@@ -25,33 +27,31 @@ const TYPES = {
 const probe = document.createElement('audio');
 const PLAYABLE = new Set(Object.keys(TYPES).filter(ext => probe.canPlayType(TYPES[ext])));
 
-const extension = name => name.slice(name.lastIndexOf('.') + 1).toLowerCase();
-const isAudio = name => name.includes('.') && PLAYABLE.has(extension(name));
+const extension = name => name.includes('.') ? name.slice(name.lastIndexOf('.') + 1).toLowerCase() : '';
+const stripExtension = name => name.includes('.') ? name.slice(0, name.lastIndexOf('.')) : name;
+const isAudio = name => PLAYABLE.has(extension(name));
 // iCloud Drive's own folder is named com~apple~CloudDocs on disk.
 const folderName = name => name === 'com~apple~CloudDocs' ? 'iCloud Drive' : name;
-const stripExtension = name => name.includes('.') ? name.slice(0, name.lastIndexOf('.')) : name;
 
-
-// Natural order: "Track 2" before "Track 10".
+// Natural order, like the Files app: "Track 2" before "Track 10".
 const collator = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' });
 const byName = (a, b) => collator.compare(a.name, b.name);
 
 // ------------------------------------------------------------------ library
 
-// Safari's folder picker returns every file in the folder as a flat list with relative
-// paths. Build the whole tree once:
+// Safari's folder picker returns every file in the folder as a flat list with relative paths.
+// It is turned into a tree once:
 //   folder = { name, key, folders: [folder], tracks: [track], sub: Map(name -> folder) }
 //   track  = { name, title, key, file, folder }
-// key is the path below the picked folder ('/Sub/Track.opus') and identifies an item
-// across visits.
+// key is the path below the picked folder ('/Sub/Track.opus'); it identifies an item across
+// visits. Hidden files and folders, and files Safari cannot play, are left out.
 function buildLibrary(files) {
   const newFolder = (name, key) => ({ name, key, folders: [], tracks: [], sub: new Map() });
-  const first = files[0]?.webkitRelativePath.split('/')[0];
-  const root = newFolder(first || 'Music', '');
+  const root = newFolder(files[0]?.webkitRelativePath.split('/')[0] || 'Music', '');
 
   for (const file of files) {
     const parts = (file.webkitRelativePath || file.name).split('/');
-    if (parts.length > 1) parts.shift();                       // the picked folder itself
+    if (parts.length > 1) parts.shift();                   // the picked folder itself
     if (parts.some(p => p.startsWith('.')) || !isAudio(file.name)) continue;
     let folder = root;
     for (const name of parts.slice(0, -1)) {
@@ -63,9 +63,7 @@ function buildLibrary(files) {
       }
       folder = sub;
     }
-    folder.tracks.push({
-      name: file.name, title: stripExtension(file.name), key: `${folder.key}/${file.name}`, file, folder,
-    });
+    folder.tracks.push({ name: file.name, title: stripExtension(file.name), key: `${folder.key}/${file.name}`, file, folder });
   }
 
   (function sort(folder) {
@@ -76,18 +74,9 @@ function buildLibrary(files) {
   return root;
 }
 
-function findFolder(root, names) {
-  let folder = root;
-  for (const name of names) {
-    folder = folder.sub.get(name);
-    if (!folder) return null;
-  }
-  return folder;
-}
-
 // ------------------------------------------------------------------ saved state
 
-// { root: folder name, path: [subfolder names], playing: { key, pos } }
+// localStorage 'attacca': { root: folder name, path: [subfolder names], playing: { key, pos } }
 const store = {
   get() {
     try { return JSON.parse(localStorage.getItem('attacca')) || {}; } catch { return {}; }
@@ -99,33 +88,32 @@ const store = {
 
 // ------------------------------------------------------------------ navigation
 
-// The folder being viewed. Entering a folder pushes a history entry, so the breadcrumb and
-// the browser's back gesture share one stack.
+// The folder being viewed. Entering a folder pushes a history entry, so the breadcrumb and the
+// back gesture share one stack.
 const view = {
   root: null,
-  path: [],                                   // folders below root
+  path: [],                                                // folders below root
 
   get folder() { return this.path.at(-1) ?? this.root; },
 
+  // A newly picked folder. The same folder as last time returns to the subfolder that was being
+  // viewed and, on a fresh visit, resumes the saved track. A different folder starts clean.
   open(root) {
     const saved = store.get();
     const same = saved.root === root.name;
-    if (!same) player.reset();                 // a different folder: the old track no longer applies
+    if (!same) player.reset();
     this.root = root;
     this.path = [];
     history.replaceState({ depth: 0 }, '');
-    if (same) {
-      for (const name of saved.path ?? []) {
-        const next = this.folder.sub.get(name);
-        if (!next) break;
-        this.path.push(next);
-        history.pushState({ depth: this.path.length }, '');
-      }
+    for (const name of same ? saved.path ?? [] : []) {
+      const next = this.folder.sub.get(name);
+      if (!next) break;
+      this.path.push(next);
+      history.pushState({ depth: this.path.length }, '');
     }
     store.set({ root: root.name, playing: same ? saved.playing : null });
     this.save();
     ui.renderFolder();
-    // Resume where you left off only on a fresh visit; mid-session, playback is left as is.
     if (same && saved.playing && !player.track) player.resumeSaved(root, saved.playing);
   },
 
@@ -142,7 +130,7 @@ const view = {
 
   onPopState(state) {
     const depth = state?.depth ?? 0;
-    if (depth > this.path.length) {                 // forward into a level we no longer hold
+    if (depth > this.path.length) {                        // forward into a level no longer held
       history.replaceState({ depth: this.path.length }, '');
       return;
     }
@@ -157,38 +145,29 @@ const view = {
 // ------------------------------------------------------------------ player
 
 // All sound goes through one <audio> element, so iOS plays it with its native media pipeline:
-// large output buffers, lock-screen controls, Now Playing. (Web Audio, used before 3.0, keeps
-// the audio hardware in a low-latency mode and cost about twice the energy per hour.) Each
-// track plays from its own file; when it ends, the next one is loaded, with a short gap.
-// (3.0 also streamed Opus gaplessly through ManagedMediaSource. That depended on undocumented
-// Safari limits and could take the page down, so 3.1 dropped it.)
+// large output buffers, lock-screen controls, Now Playing. Each track plays from its own file;
+// when it ends, the next one is loaded, with a short gap.
 const audio = new Audio();
 audio.preload = 'auto';
 
 const player = {
   queue: [],             // tracks of the folder being played
   index: 0,
-  url: '',               // object URL on the <audio> element; empty when nothing is loaded
-  gen: 0,                // bumped on every start(); older async work is dropped
-  loading: false,
-  lastPos: 0,            // position to show and save while a track loads
+  url: '',               // object URL of the loaded track; empty when none is loaded
+  pending: null,         // saved position, applied once Safari has read the track's length
+  check: null,           // start check in progress: { from, timer }
+  unlocked: false,
   lastSave: 0,
   shown: -1,             // second last drawn on the progress bar
-  watchdog: 0,           // timer that ends a load that never starts playing
-  unlocked: false,
 
   get track() { return this.queue[this.index] ?? null; },
   get active() { return !!this.url; },
-  get playing() { return this.active && !audio.paused; },
-  get position() {
-    return this.loading || !this.active ? this.lastPos : audio.currentTime || 0;
-  },
-  get duration() {
-    return this.active && Number.isFinite(audio.duration) ? audio.duration : 0;
-  },
+  get playing() { return this.active && !audio.paused; },  // includes a start being checked
+  get position() { return this.active ? this.pending ?? (audio.currentTime || 0) : 0; },
+  get duration() { return this.active && Number.isFinite(audio.duration) ? audio.duration : 0; },
 
-  // Must run inside a tap: Safari only lets an element play once a tap has started it. A
-  // moment of silence does that, so later tracks can start without a tap.
+  // Safari lets a page start audio only from a tap. The tap that opens the folder picker plays a
+  // moment of silence, so a resumed track and every later one can start without a tap.
   unlock() {
     try { navigator.audioSession.type = 'playback'; } catch {}   // keep playing when locked
     if (this.unlocked) return;
@@ -207,26 +186,19 @@ const player = {
   resumeSaved(root, { key, pos }) {
     const names = key.split('/').slice(1);
     const name = names.pop();
-    const tracks = findFolder(root, names)?.tracks ?? [];
+    let folder = root;
+    for (const n of names) folder = folder?.sub.get(n);
+    const tracks = folder?.tracks ?? [];
     const i = tracks.findIndex(t => t.name === name);
     if (i !== -1) this.play(tracks, i, pos);
   },
 
+  // Pausing also ends a start check (see the pause event below).
   toggle() {
     if (!this.track) return;
-    if (this.loading) { this.halt(); return; }   // stays loaded, so the next tap plays it
-    if (!this.active) this.start(this.index, this.lastPos);
+    if (!this.active) this.start(this.index);
     else if (audio.paused) this.resume();
     else audio.pause();
-  },
-
-  resume() {
-    const g = this.gen;
-    audio.play().catch(err => {
-      if (g !== this.gen || err.name === 'AbortError') return;   // replaced by a newer start
-      if (err.name === 'NotAllowedError') this.stuck('Tap Play to start the music.');
-      else if (this.loading) this.stuck('The track did not start. Tap Play to try again.');
-    });
   },
 
   next() { this.start(this.index + 1); },
@@ -237,101 +209,125 @@ const player = {
   },
 
   seek(t) {
-    if (this.loading || !this.active) { this.lastPos = t; ui.renderProgress(); return; }   // applied on start
-    audio.currentTime = t;
+    if (!this.active) return;
+    if (this.pending !== null) this.pending = t;           // applied once the length is known
+    else {
+      audio.currentTime = t;
+      if (this.check) this.check.from = t;                 // measure the start from the new spot
+    }
     this.changed();
   },
 
   // ---- loading
 
-  async start(i, pos = 0) {
-    const g = ++this.gen;
-    this.unload();
+  // Loads track i and plays it at once. When started by a tap, play() then runs inside the tap,
+  // which Safari always honours. A saved position waits for the track's length (onMetadata).
+  start(i, pos = 0) {
+    this.endCheck();
     if (!this.queue[i]) { this.finish(); return; }
-    Object.assign(this, { index: i, lastPos: pos, loading: true });
-    this.changed();
-    this.setSource(URL.createObjectURL(this.track.file));
-    this.watch(g);
-    await new Promise(resolve => {
-      audio.addEventListener('loadedmetadata', resolve, { once: true });
-      audio.addEventListener('error', resolve, { once: true });   // onError moves on
-    });
-    if (g !== this.gen) return;
-    // A position saved at the very end of a track continues with the next one.
-    if (this.lastPos && this.duration && this.lastPos >= this.duration - 1) { this.start(i + 1); return; }
-    if (this.lastPos) audio.currentTime = this.lastPos;
-    if (this.loading) this.resume();             // not if a tap or the watchdog paused it
-  },
-
-  // The spinner only clears on the element's "playing" event, so a play that never starts
-  // would spin forever. That happens after the app has been closed for a while (for example
-  // after a Bluetooth route change paused it): the track and position come back, but Safari
-  // leaves play() pending. After 4 s the watchdog does what a manual pause and play does; if
-  // the track is still not playing 4 s later, it pauses it where it is and asks for a tap.
-  // That tap calls play() inside the tap, which Safari honours.
-  watch(g) {
-    clearTimeout(this.watchdog);
-    const check = kicked => {
-      if (g !== this.gen || !this.loading) return;
-      if (!kicked) {
-        if (audio.readyState >= 1) { audio.pause(); this.resume(); }   // metadata is in
-        this.watchdog = setTimeout(() => check(true), 4000);
-        return;
-      }
-      this.stuck('The track did not start. Tap Play to start it.');
-    };
-    this.watchdog = setTimeout(() => check(false), 4000);
-  },
-
-  // Stop a load in place: paused at its position, no spinner.
-  halt() {
-    clearTimeout(this.watchdog);
-    this.loading = false;
-    audio.pause();
-    this.changed();
-  },
-
-  stuck(message) {
-    this.halt();
-    ui.toast(message);
-  },
-
-  setSource(url) {
+    this.index = i;
+    this.pending = pos > 0 ? pos : null;
     const old = this.url;
-    this.url = url;
-    audio.src = url;
+    this.url = URL.createObjectURL(this.queue[i].file);
+    audio.src = this.url;
     if (old) URL.revokeObjectURL(old);
+    this.resume();
+    this.save(true);
+    this.changed();
+  },
+
+  resume() {
+    const url = this.url;
+    audio.play().catch(err => {
+      if (url !== this.url || err.name === 'AbortError') return;   // replaced or paused meanwhile
+      if (err.name === 'NotAllowedError') this.stuck();            // Safari refused to play
+    });
+  },
+
+  onMetadata() {
+    if (this.pending === null) return;
+    const pos = this.pending;
+    this.pending = null;
+    if (this.duration && pos >= this.duration - 1) { this.next(); return; }   // saved at the very end
+    audio.currentTime = pos;
+    if (this.check) this.check.from = pos;
   },
 
   unload() {
+    this.endCheck();
     if (!this.url) return;
     audio.pause();
     audio.removeAttribute('src');
     audio.load();
     URL.revokeObjectURL(this.url);
     this.url = '';
+    this.pending = null;
   },
 
-  // Stop and forget the queue: the player bar goes back to its "tap a track" hint.
-  reset() {
-    this.gen++;
-    this.unload();
-    Object.assign(this, { queue: [], index: 0, loading: false, lastPos: 0 });
-    this.changed();
-  },
-
+  // The end of the folder: nothing loaded; Play starts the last track again.
   finish() {
-    this.gen++;
     this.unload();
-    if (this.index >= this.queue.length - 1) store.set({ playing: null });   // folder done
-    Object.assign(this, { loading: false, lastPos: 0 });
+    store.set({ playing: null });
     this.changed();
+  },
+
+  // A different folder: forget the queue. The player bar goes back to its hint.
+  reset() {
+    this.unload();
+    this.queue = [];
+    this.index = 0;
+    this.changed();
+  },
+
+  // ---- start check
+  //
+  // Every start is checked, however it was started: by the app (a saved position, the next
+  // track), by a tap, or by iOS itself (lock screen, Control Center, Bluetooth or car controls,
+  // the end of a call). All of them fire the element's play event, which arms the check.
+  //
+  // Started means the time has moved forward. Safari's own "playing" event is not enough: it
+  // has fired with the time stuck at 0:00 and no sound. The spinner shows until the time moves.
+  //   - Started: the spinner stops and the check is done.
+  //   - Not started after 4 s: one pause and play, as a manual pause and play does.
+  //   - Stopped: paused where it is, still loaded, no spinner, if it is still not started 4 s
+  //     after that, if Safari refuses to play, or if the user pauses. When the app stopped it,
+  //     a message asks for a tap. That tap is a new start with its own check, and since it
+  //     comes from a tap, Safari honours it.
+  armCheck() {
+    if (!this.active || this.check) return;                // the unlock clip, or the check's retry
+    const check = this.check = { from: this.position, timer: 0 };
+    check.timer = setTimeout(() => {
+      if (this.check !== check) return;
+      audio.pause();
+      this.resume();                                       // the pause event finds it playing again
+      check.timer = setTimeout(() => { if (this.check === check) this.stuck(); }, 4000);
+    }, 4000);
+    this.changed();
+  },
+
+  confirmStarted() {
+    if (this.check && this.pending === null && audio.currentTime > this.check.from + 0.2) {
+      this.endCheck();
+      this.changed();
+    }
+  },
+
+  endCheck() {
+    if (this.check) clearTimeout(this.check.timer);
+    this.check = null;
+  },
+
+  stuck() {
+    this.endCheck();
+    audio.pause();
+    this.changed();
+    ui.toast('The track did not start. Tap Play to start it.');
   },
 
   // ---- <audio> events
 
   onTime() {
-    if (!this.loading) this.lastPos = this.position;
+    this.confirmStarted();
     this.save();
     const second = Math.floor(this.position);
     if (second !== this.shown && !document.hidden) {
@@ -340,39 +336,48 @@ const player = {
     }
   },
 
+  // A pause from anywhere (the app, the lock screen, Bluetooth) ends a start check. The check's
+  // own retry plays again at once, so when its pause event arrives the element is not paused.
+  onPause() {
+    if (audio.paused) this.endCheck();
+    this.save(true);
+    this.changed();
+  },
+
   onEnded() {
-    if (this.active) this.start(this.index + 1);   // not for the unlock clip
+    if (this.active) this.start(this.index + 1);          // not for the unlock clip
   },
 
   onError() {
-    if (!this.active || !audio.error) return;   // the unlock clip, or a source being replaced
+    if (!this.active || !audio.error) return;              // the unlock clip, or a source being replaced
     ui.toast(`Skipped "${this.track.title}": ${errorText(audio.error)}`);
     this.start(this.index + 1);
   },
 
-  // Remember the track and position, at most every 15 s unless forced.
+  // The track and position, at most every 15 s unless forced.
   save(force = false) {
-    if (!this.track || !this.active) return;
+    if (!this.active) return;
     if (!force && Date.now() - this.lastSave < 15000) return;
     this.lastSave = Date.now();
     store.set({ playing: { key: this.track.key, pos: Math.floor(this.position) } });
   },
 
   changed() {
-    session.update();
+    lockScreen.update();
     ui.renderPlayer();
   },
 };
 
+audio.addEventListener('play', () => player.armCheck());   // every start, whoever asked
+audio.addEventListener('pause', () => player.onPause());
 audio.addEventListener('timeupdate', () => player.onTime());
-audio.addEventListener('playing', () => { player.loading = false; player.changed(); });
-audio.addEventListener('pause', () => { player.save(true); player.changed(); });
+audio.addEventListener('loadedmetadata', () => player.onMetadata());
 audio.addEventListener('seeked', () => player.changed());
 audio.addEventListener('durationchange', () => player.changed());   // Safari refines its estimate
 audio.addEventListener('ended', () => player.onEnded());
 audio.addEventListener('error', () => player.onError());
 
-// Silent WAV of the given length, used once to unlock the <audio> element.
+// Silent WAV of the given length: 8 kHz, 8-bit mono.
 function silentWav(seconds) {
   const rate = 8000, n = Math.ceil(rate * seconds);
   const buf = new ArrayBuffer(44 + n), v = new DataView(buf);
@@ -386,16 +391,16 @@ function silentWav(seconds) {
 }
 
 function errorText(err) {
-  if (err?.code === 4 || err?.name === 'NotSupportedError') return 'Safari cannot play this file.';
-  if (err?.code === 2 || err?.name === 'NotReadableError' || err?.name === 'NotFoundError') return 'the file could not be read.';
-  return err?.message || 'Safari could not play it.';
+  if (err.code === 4) return 'Safari cannot play this file.';
+  if (err.code === 2) return 'the file could not be read.';
+  return err.message || 'Safari could not play it.';
 }
 
 // ------------------------------------------------------------------ lock screen
 
-// The <audio> element gives the lock screen its controls and position. Previous, next and
+// The <audio> element gives the lock screen its play, pause and position. Previous, next and
 // scrub are routed to the player, which moves through the folder.
-const session = {
+const lockScreen = {
   init() {
     const on = (action, fn) => { try { navigator.mediaSession.setActionHandler(action, fn); } catch {} };
     on('previoustrack', () => player.previous());
@@ -404,11 +409,11 @@ const session = {
   },
 
   update() {
-    const ms = navigator.mediaSession, t = player.track;
-    if (!ms) return;
-    if (!t || !player.active) { ms.metadata = null; return; }
-    if (ms.metadata?.title !== t.title) {
-      ms.metadata = new MediaMetadata({
+    const session = navigator.mediaSession, t = player.track;
+    if (!session) return;
+    if (!t || !player.active) { session.metadata = null; return; }
+    if (session.metadata?.title !== t.title) {
+      session.metadata = new MediaMetadata({
         title: t.title, album: folderName(t.folder.name), artist: 'Attacca',
         artwork: [{ src: 'icons/icon-512.png', sizes: '512x512', type: 'image/png' }],
       });
@@ -416,7 +421,7 @@ const session = {
   },
 };
 
-// ------------------------------------------------------------------ UI
+// ------------------------------------------------------------------ UI helpers
 
 const $ = sel => document.querySelector(sel);
 const el = (tag, props = {}, ...children) => {
@@ -429,6 +434,7 @@ const clock = s => {
   const h = Math.floor(s / 3600), m = Math.floor(s / 60) % 60, ss = String(s % 60).padStart(2, '0');
   return h ? `${h}:${String(m).padStart(2, '0')}:${ss}` : `${m}:${ss}`;
 };
+
 const ICONS = {
   folder: '<svg viewBox="0 0 24 24"><path d="M3 6.5A1.5 1.5 0 0 1 4.5 5h4.6l2 2h8.4A1.5 1.5 0 0 1 21 8.5v9a1.5 1.5 0 0 1-1.5 1.5h-15A1.5 1.5 0 0 1 3 17.5z"/></svg>',
   playing: '<svg viewBox="0 0 24 24"><path d="M4 9h4l5-4v14l-5-4H4z"/><path class="stroke" d="M16 8.5a5 5 0 0 1 0 7M18.5 6a8.5 8.5 0 0 1 0 12"/></svg>',
@@ -450,7 +456,7 @@ function fitName(node) {
   const fits = s => measurer.measureText(s).width <= width;
   if (!width || fits(text)) { node.textContent = text; return; }
   const cut = n => `${text.slice(0, Math.ceil(n / 2)).trimEnd()}…${text.slice(text.length - Math.floor(n / 2)).trimStart()}`;
-  let lo = 1, hi = text.length - 1;                    // most characters that still fit
+  let lo = 1, hi = text.length - 1;                        // most characters that still fit
   while (lo < hi) {
     const mid = (lo + hi + 1) >> 1;
     if (fits(cut(mid))) lo = mid; else hi = mid - 1;
@@ -461,44 +467,49 @@ const fitNames = (rows = document.querySelectorAll('.row')) => {
   for (const row of rows) fitName(row.querySelector('.name'));
 };
 
-// In Safari the page opens in a new tab, so the player tab stays. The Home Screen app opens
-// every jagmsingh.com page in its own window, where it replaces the player with no way back;
-// x-safari-https: hands it to Safari instead (an undocumented scheme Safari has accepted on
-// iOS since 17).
+// In Safari the page opens in a new tab, so the player tab stays. The Home Screen app would
+// open it in its own window, replacing the player with no way back; x-safari-https: hands it to
+// Safari instead (an undocumented scheme Safari has accepted on iOS since 17).
 const ABOUT = 'https://jagmsingh.com/Attacca/Attacca.html';
 const aboutLink = () => el('a', {
   className: 'about', href: navigator.standalone ? ABOUT.replace(/^https:/, 'x-safari-https:') : ABOUT,
   target: '_blank', rel: 'noopener', textContent: 'What is Attacca?',
 });
+const versionLine = () => el('div', { className: 'version', textContent: `Attacca ${VERSION}` });
+
+// ------------------------------------------------------------------ UI
 
 const ui = {
   seeking: false,
+  toastTimer: 0,
 
-  // Header: app name before a folder is picked; then the folder button, breadcrumb, count.
-  setHeader(inFolder) {
+  // Header: the app name before a folder is picked; then the folder button, breadcrumb and
+  // track count, or "Reading folder" while the picker is busy.
+  renderHeader() {
+    const inFolder = !!view.root;
     $('#brand').hidden = inFolder;
-    for (const id of ['#pick', '#crumbs', '#count']) $(id).hidden = !inFolder;
-    this.renderReading();
+    $('#pick').hidden = $('#crumbs').hidden = !inFolder;
+    $('#count').hidden = !inFolder || reading.on;
+    $('#reading').hidden = !reading.on;
   },
 
   renderUnsupported() {
-    this.setHeader(false);
+    this.renderHeader();
     $('#list').replaceChildren(
       el('div', { className: 'start unsupported' },
         el('p', { textContent: `Attacca has been tested only to work on iPhone with iOS ${MIN_IOS.join('.')} or higher.` }),
         aboutLink()),
-      el('div', { className: 'version', textContent: `Attacca ${VERSION}` }));
+      versionLine());
   },
 
   renderStart() {
     const saved = store.get();
     const last = saved.root && [saved.root, ...(saved.path ?? [])].map(folderName).join(' : ');
-    this.setHeader(false);
-    // The Home Screen tip is left out when Attacca is already running from the Home Screen.
     const tips = [
       navigator.standalone ? null : ['Share → Add to Home Screen', 'to make the app available offline.'],
       ['In the Files app, long-press the music folder → Keep Downloaded', 'to keep the music available offline.'],
     ].filter(Boolean);
+    this.renderHeader();
     $('#list').replaceChildren(
       el('div', { className: 'start' },
         el('button', { className: 'open', onclick: pick },
@@ -510,37 +521,35 @@ const ui = {
           el('h2', { textContent: navigator.standalone ? 'Play music offline' : 'Install on the iPhone' }),
           el('ul', {}, ...tips.map(([how, why]) => el('li', {}, el('b', { textContent: how }), `, ${why}`)))),
         aboutLink()),
-      el('div', { className: 'version', textContent: `Attacca ${VERSION}` }));
+      versionLine());
   },
 
   renderFolder() {
     const { folders, tracks } = view.folder;
-    this.setHeader(true);
+    this.renderHeader();
     this.renderCrumbs();
     $('#count').textContent = tracks.length ? `${tracks.length} track${tracks.length > 1 ? 's' : ''}` : '';
 
+    const row = (cls, name, icon, onclick) => {
+      const node = el('button', { className: `row ${cls}`, onclick });
+      node.innerHTML = `<span class="icon">${icon}</span><span class="name"></span>${cls === 'folder' ? `<span class="chevron">${ICONS.chevron}</span>` : ''}`;
+      node.querySelector('.name').dataset.full = name;
+      return node;
+    };
     const groups = [];
     if (folders.length) {
-      groups.push(el('div', { className: 'group' }, ...folders.map(f => {
-        const row = el('button', { className: 'row folder', onclick: () => view.enter(f) });
-        row.innerHTML = `<span class="icon">${ICONS.folder}</span><span class="name"></span><span class="chevron">${ICONS.chevron}</span>`;
-        row.querySelector('.name').dataset.full = f.name;
-        return row;
-      })));
+      groups.push(el('div', { className: 'group' },
+        ...folders.map(f => row('folder', f.name, ICONS.folder, () => view.enter(f)))));
     }
     if (tracks.length) {
       groups.push(el('div', { className: 'group' }, ...tracks.map((t, i) => {
-        const row = el('button', { className: 'row track', onclick: () => player.play(tracks, i) });
-        row.dataset.key = t.key;
-        row.dataset.ext = extension(t.name);
-        row.innerHTML = '<span class="icon"></span><span class="name"></span>';
-        row.querySelector('.name').dataset.full = t.title;
-        return row;
+        const node = row('track', t.title, '', () => player.play(tracks, i));
+        node.dataset.key = t.key;
+        node.dataset.ext = extension(t.name);
+        return node;
       })));
     }
-    if (!groups.length) {
-      groups.push(el('p', { className: 'empty', textContent: 'No subfolders or audio files here.' }));
-    }
+    if (!groups.length) groups.push(el('p', { className: 'empty', textContent: 'No subfolders or audio files here.' }));
     $('#list').replaceChildren(...groups);
     scrollTo(0, 0);
     this.markPlaying(true);
@@ -549,10 +558,9 @@ const ui = {
   },
 
   renderCrumbs() {
-    const names = [view.root.name, ...view.path.map(f => f.name)].map(folderName);
+    const names = [view.root, ...view.path].map(f => folderName(f.name));
     $('#crumbs').replaceChildren(...names.flatMap((name, depth) => {
-      const last = depth === names.length - 1;
-      const crumb = last
+      const crumb = depth === names.length - 1
         ? el('span', { className: 'crumb current', textContent: name })
         : el('button', { className: 'crumb', textContent: name, onclick: () => view.goTo(depth) });
       return depth ? [el('span', { className: 'separator', textContent: ':' }), crumb] : [crumb];
@@ -572,25 +580,22 @@ const ui = {
     }
   },
 
-  // Shown once a folder is open. Before the first track, it holds a hint and greyed controls.
+  // Shown once a folder is open. Before the first track it holds a hint and greyed controls.
   renderPlayer() {
     const t = player.track, shown = !!(t || view.root);
     $('#player').hidden = !shown;
     $('#player').classList.toggle('idle', !t);
     document.body.classList.toggle('with-player', shown);
     for (const id of ['#prev', '#play', '#next']) $(id).disabled = !t;
-    // Before the first track, the hint fits the folder on screen: tracks, only subfolders, or
-    // nothing at all (the list then says so itself).
     const f = view.root && view.folder;
     const hint = !f || f.tracks.length ? 'Tap a track in the list above to start playing the music.'
       : f.folders.length ? 'Open a folder above to see its tracks.'
-      : '';
+      : '';                                                // the list itself says the folder is empty
     $('#now-name').textContent = t ? t.name : hint;
     $('#now-index').textContent = t ? `${player.index + 1} of ${player.queue.length}` : '';
-    $('#loading').hidden = !player.loading;
-    const playing = player.playing || player.loading;
-    $('#play').classList.toggle('playing', playing);
-    $('#play').setAttribute('aria-label', playing ? 'Pause' : 'Play');
+    $('#starting').hidden = !player.check;
+    $('#play').classList.toggle('playing', player.playing);
+    $('#play').setAttribute('aria-label', player.playing ? 'Pause' : 'Play');
     this.markPlaying();
     this.renderProgress();
   },
@@ -606,13 +611,6 @@ const ui = {
     $('#total').textContent = d ? clock(d) : '-:--';
   },
 
-  // While a picked folder is being read: a spinner and "Reading folder" in place of the count.
-  renderReading() {
-    $('#reading').hidden = !reading.on;
-    if (view.root) $('#count').hidden = reading.on;
-  },
-
-  toastTimer: 0,
   toast(message) {
     const box = $('#toast');
     box.textContent = message;
@@ -622,41 +620,32 @@ const ui = {
   },
 };
 
-// ------------------------------------------------------------------ wiring
+// ------------------------------------------------------------------ picking a folder
 
-// Opening the picker is also the tap that unlocks audio, so a resumed track can start as
-// soon as the files arrive.
-//
-// After Open, Safari lists every file in the folder (from iCloud if needed) before the page
-// gets anything, which can take many seconds, and it ignores new picker taps meanwhile. So
-// from the tap until the files arrive (or the picker is cancelled) the header says so.
+// After Open, Safari lists every file in the folder (from iCloud if needed) before the page gets
+// anything, which can take many seconds, and it ignores new picker taps meanwhile. From the tap
+// until the files arrive (or the picker is cancelled) the header says so.
 const reading = {
   on: false,
   timer: 0,
-  start() {
-    this.on = true;
+  set(on) {
+    this.on = on;
     clearTimeout(this.timer);
-    this.timer = setTimeout(() => this.stop(), 60000);   // in case Safari never reports back
-    ui.renderReading();
-  },
-  stop() {
-    this.on = false;
-    clearTimeout(this.timer);
-    ui.renderReading();
+    if (on) this.timer = setTimeout(() => this.set(false), 60000);   // Safari never reported back
+    ui.renderHeader();
   },
 };
 
+// The tap that opens the picker also unlocks audio.
 function pick() {
+  player.unlock();
   if (reading.on) ui.toast('Still reading the folder. Large or iCloud folders can take a while.');
   $('#picker').click();
-  player.unlock();
-  reading.start();
+  reading.set(true);
 }
 
-$('#picker').onchange = e => {
-  const files = [...e.target.files];
-  e.target.value = '';
-  reading.stop();
+function onPicked(files) {
+  reading.set(false);
   if (!files.length) {
     ui.toast('No files came back from that folder. If it is in iCloud Drive, wait a moment and pick it again.');
     return;
@@ -667,8 +656,16 @@ $('#picker').onchange = e => {
     return;
   }
   view.open(library);
+}
+
+// ------------------------------------------------------------------ wiring
+
+$('#picker').onchange = e => {
+  const files = [...e.target.files];
+  e.target.value = '';
+  onPicked(files);
 };
-$('#picker').addEventListener('cancel', () => reading.stop());
+$('#picker').addEventListener('cancel', () => reading.set(false));
 
 // In a folder, tapping anywhere in the header picks a folder; parent crumbs navigate up.
 $('header .wrap').onclick = e => {
@@ -694,10 +691,10 @@ addEventListener('resize', () => fitNames());
 addEventListener('pagehide', () => player.save(true));
 document.addEventListener('visibilitychange', () => {
   if (document.hidden) player.save(true);
-  else ui.renderProgress();                      // not drawn while the screen was off
+  else ui.renderProgress();                                // not drawn while the screen was off
 });
 
-session.init();
+lockScreen.init();
 if (supportedDevice()) ui.renderStart(); else ui.renderUnsupported();
 
 if ('serviceWorker' in navigator && location.protocol === 'https:') {
