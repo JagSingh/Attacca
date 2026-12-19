@@ -63,7 +63,8 @@ time has moved forward; the spinner shows until then.
 - Started: the spinner stops and the check is done.
 - Not started after 4 s: one pause and play.
 - Stopped (paused where it is, still loaded, no spinner): still not started 4 s after that,
-  Safari refuses to play, or you pause. When the app stopped it, a message asks for a tap; that
+  Safari refuses to play, or anything pauses it: you, or iOS giving the audio to another app
+  (a call, YouTube). When the app stopped it, a message asks for a tap; that
   tap is a new start with its own check, and Safari honours a play from a tap.
 
 **Lock screen.** The `<audio>` element gives the lock screen play, pause and the position;
