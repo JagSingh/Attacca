@@ -69,16 +69,16 @@ time has moved forward; the spinner shows until then.
   (a call, YouTube). When the app stopped it, a message asks for a tap; that
   tap is a new start with its own check, and Safari honours a play from a tap.
 
-**Playlists.** `.m3u8` and `.m3u` files in the picked folder are listed as playlists: in the
-folder that holds them, or, for one inside a folder named `Playlists`, in the folder above it
-(`Music/Playlists/Evening.m3u8` shows in `Music`). `create-playlist/` makes them in that form.
+**Playlists.** `.m3u8` and `.m3u` files in the picked folder are listed as playlists in the
+folder that holds them, above its subfolders, like virtual folders. `create-playlist/` saves
+them in the top music folder (`Music/Evening.m3u8` shows in `Music`).
 A playlist is read when first opened (`readPlaylist()`): each line is a path relative to the
-playlist file (`../Classical/Bach/01.flac`), matched to a track already in the library, so
+playlist file (`Classical/Bach/01.flac`), matched to a track already in the library, so
 nothing extra is read from iCloud. Names are compared in Unicode NFC form, since iCloud can
 hand them over decomposed. Lines starting with `#` are skipped; lines that match no track are
 counted and reported. A playlist then shows and plays like a folder whose tracks are in the
-playlist's order. Its tracks must be inside the picked folder: open the folder that holds the
-`Playlists` folder, or one above it.
+playlist's order. Its tracks must be inside the picked folder, which they are whenever the
+playlist itself is.
 
 **Lock screen.** The `<audio>` element gives the lock screen play, pause and the position;
 previous, next and scrub go to the player, which moves through the folder or playlist. When a
@@ -135,5 +135,5 @@ commit history.
 
 ## create-playlist
 `create-playlist/` holds `create-playlist`, a Linux terminal tool that creates and edits `.m3u8`
-playlists from music in iCloud Drive, saved in each top-level folder's `Playlists`. See
+playlists from music in iCloud Drive, saved in the top music folder (e.g. `Music`). See
 [create-playlist/README.md](create-playlist/README.md) for setup and keys.

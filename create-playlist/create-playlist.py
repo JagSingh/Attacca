@@ -16,9 +16,9 @@ file-name order. Tab moves here; then:
 Ctrl-O opens a saved playlist to edit, Ctrl-N starts a new one, Ctrl-S saves.
 q or Ctrl-C quits (press twice if the playlist isn't saved).
 
-Saved as <top folder>/Playlists/<name>.m3u8, where <top folder> is the top-level folder that
-holds every ticked track (/Music/Playlists/ for tracks anywhere under /Music). Paths are relative
-to the playlist (../Classical/Bach/01 - Prelude.flac). Open that top folder in Attacca to see it.
+Saved as <top folder>/<name>.m3u8, where <top folder> is the top-level folder that holds every
+ticked track (/Music/Evening.m3u8 for tracks anywhere under /Music). Paths are relative to the
+playlist (Classical/Bach/01 - Prelude.flac). Attacca lists it in that folder, next to its subfolders.
 Needs rclone (with the remote set up) and the venv in this folder: see README.md.
 """
 import json
@@ -41,7 +41,7 @@ try:
 except ImportError:
     sys.exit("Textual is not installed. Set up the venv: see create-playlist/README.md")
 
-VERSION = "1.2.0"
+VERSION = "1.3.0"
 
 # Same file types as Attacca
 AUDIO = {".mp3", ".m4a", ".m4b", ".mp4", ".aac", ".flac", ".ogg", ".oga", ".opus",
@@ -71,8 +71,8 @@ def rclone(*args, stdin=None):
 
 
 def visible(rel):
-    """Hidden files and folders, and Playlists folders, are left out everywhere."""
-    return not any(p.startswith(".") or p == "Playlists" for p in rel.split("/"))
+    """Hidden files and folders are left out everywhere."""
+    return not any(p.startswith(".") for p in rel.split("/"))
 
 
 def is_audio(name):
@@ -109,8 +109,8 @@ def save_folder(tracks):
 
 
 def parse_playlist(text, folder):
-    """Track paths (from the top of the remote) listed in <folder>/Playlists/x.m3u8."""
-    base = f"{folder}/Playlists"
+    """Track paths (from the top of the remote) listed in the playlist <folder>/x.m3u8."""
+    base = folder
     out = []
     for line in text.lstrip("\ufeff").splitlines():
         line = line.strip().replace("\\", "/")
@@ -126,13 +126,13 @@ def parse_playlist(text, folder):
 
 
 def find_playlists(remote, tops):
-    """(folder, name) of every .m3u8 in each top-level folder's Playlists, natural order."""
+    """(folder, name) of every .m3u8 directly in each top-level folder, natural order."""
     found = []
     for top in tops:
         try:
-            names = rclone("lsf", "--files-only", at(remote, f"{top}/Playlists")).splitlines()
+            names = rclone("lsf", "--files-only", at(remote, top)).splitlines()
         except RuntimeError:
-            continue                      # no Playlists folder there
+            continue
         found += [(top, n[:-5]) for n in names if n.lower().endswith(".m3u8") and not n.startswith(".")]
     return sorted(found, key=lambda f: (natural(f[0]), natural(f[1])))
 
@@ -141,7 +141,7 @@ def playlist_text(tracks, folder):
     lines = ["#EXTM3U"]
     for t in tracks:
         title = posixpath.splitext(posixpath.basename(t))[0]
-        lines += [f"#EXTINF:-1,{title}", "../" + t[len(folder) + 1:]]
+        lines += [f"#EXTINF:-1,{title}", t[len(folder) + 1:]]
     return "\n".join(lines) + "\n"
 
 
@@ -188,7 +188,7 @@ class SaveScreen(ModalScreen):
             yield Label("Enter: save   Esc: cancel", classes="hint")
 
     def where(self, name):
-        return f"Saves to /{self.folder}/Playlists/{name.strip() or '<name>'}.m3u8"
+        return f"Saves to /{self.folder}/{name.strip() or '<name>'}.m3u8"
 
     def on_mount(self):
         self.query_one("#name", Input).focus()
@@ -217,7 +217,7 @@ class OpenScreen(ModalScreen):
     def compose(self) -> ComposeResult:
         with Vertical(id="dialog"):
             yield Label("Open a playlist")
-            yield OptionList(*[Text(f"/{f}/Playlists/{n}.m3u8") for f, n in self.playlists], id="pick")
+            yield OptionList(*[Text(f"/{f}/{n}.m3u8") for f, n in self.playlists], id="pick")
             yield Label("Up/Down: choose   Enter: open   Esc: cancel", classes="hint")
 
     def on_mount(self):
@@ -491,8 +491,8 @@ class PlaylistMaker(App):
 
     @work(thread=True)
     def check_worker(self, name, folder, tracks):
-        shown = f"/{folder}/Playlists/{name}.m3u8"
-        target = at(self.remote, f"{folder}/Playlists/{name}.m3u8")
+        shown = f"/{folder}/{name}.m3u8"
+        target = at(self.remote, f"{folder}/{name}.m3u8")
         found = subprocess.run(["rclone", "lsf", target], capture_output=True, text=True).stdout
         if found.strip() and self.opened != (folder, name):
             self.call_from_thread(self.push_screen, Confirm(f"{shown} already exists. Replace it?"),
@@ -503,7 +503,7 @@ class PlaylistMaker(App):
     @work(thread=True)
     def write_worker(self, name, folder, tracks):
         try:
-            rclone("rcat", at(self.remote, f"{folder}/Playlists/{name}.m3u8"),
+            rclone("rcat", at(self.remote, f"{folder}/{name}.m3u8"),
                    stdin=playlist_text(tracks, folder))
         except Exception as err:
             self.call_from_thread(self.notify, str(err), title="Not saved", severity="error",
@@ -517,7 +517,7 @@ class PlaylistMaker(App):
         self.dirty = tracks != self.tracks
         self.refresh_all()
         n = len(tracks)
-        self.notify(f"Saved /{folder}/Playlists/{name}.m3u8 ({n} track{'' if n == 1 else 's'})")
+        self.notify(f"Saved /{folder}/{name}.m3u8 ({n} track{'' if n == 1 else 's'})")
 
     def unless_unsaved(self, then):
         """Runs then(), first asking to discard the current playlist if it isn't saved."""
@@ -545,7 +545,7 @@ class PlaylistMaker(App):
     def find_worker(self, tops):
         found = find_playlists(self.remote, tops)
         if not found:
-            self.call_from_thread(self.notify, "No playlists found in any top-level Playlists folder.")
+            self.call_from_thread(self.notify, "No playlists found in any top-level folder.")
             return
         self.call_from_thread(self.push_screen, OpenScreen(found),
                               lambda pick: pick and self.read_worker(*pick))
@@ -553,7 +553,7 @@ class PlaylistMaker(App):
     @work(thread=True)
     def read_worker(self, folder, name):
         try:
-            text = rclone("cat", at(self.remote, f"{folder}/Playlists/{name}.m3u8"))
+            text = rclone("cat", at(self.remote, f"{folder}/{name}.m3u8"))
         except Exception as err:
             self.call_from_thread(self.notify, str(err), title="Not opened", severity="error",
                                   timeout=10)
@@ -565,7 +565,7 @@ class PlaylistMaker(App):
         self.refresh_all(keep=0)
         self.query_one(PlaylistView).focus()
         n = len(tracks)
-        self.notify(f"Opened /{folder}/Playlists/{name}.m3u8 ({n} track{'' if n == 1 else 's'})")
+        self.notify(f"Opened /{folder}/{name}.m3u8 ({n} track{'' if n == 1 else 's'})")
 
     def action_quit(self):
         if self.dirty and self.tracks and not self.quit_armed:

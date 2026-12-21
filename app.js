@@ -2,7 +2,7 @@
 // iPhone web app (Safari, iOS 18.4+). No build step, no dependencies.
 'use strict';
 
-const VERSION = '3.3.0';
+const VERSION = '3.4.0';
 
 // ------------------------------------------------------------------ platform
 
@@ -48,9 +48,9 @@ const byName = (a, b) => collator.compare(a.name, b.name);
 // key is the path below the picked folder ('/Sub/Track.opus'); it identifies an item across
 // visits. Hidden files and folders, and files Safari cannot play, are left out.
 //
-// A playlist (.m3u8 or .m3u) is listed in the folder that holds it, except that one inside a
-// folder named Playlists is listed in the folder above, where create-playlist saves them
-// (Music/Playlists/Evening.m3u8 shows in Music). The root also gets lists: Map(key -> playlist).
+// A playlist (.m3u8 or .m3u) is listed in the folder that holds it, alongside its subfolders:
+// create-playlist saves them in the top music folder (Music/Evening.m3u8 shows in Music).
+// The root also gets lists: Map(key -> playlist).
 function buildLibrary(files) {
   const newFolder = (name, key) => ({ name, key, folders: [], tracks: [], playlists: [], sub: new Map() });
   const root = newFolder(files[0]?.webkitRelativePath.split('/')[0] || 'Music', '');
@@ -63,7 +63,7 @@ function buildLibrary(files) {
     if (parts.some(p => p.startsWith('.')) || !(list || isAudio(file.name))) continue;
     const dirs = parts.slice(0, -1);
     let folder = root;
-    for (const name of list && dirs.at(-1) === 'Playlists' ? dirs.slice(0, -1) : dirs) {
+    for (const name of dirs) {
       let sub = folder.sub.get(name);
       if (!sub) {
         sub = newFolder(name, `${folder.key}/${name}`);
@@ -96,9 +96,10 @@ function buildLibrary(files) {
 // A playlist is read when it is first opened, and its lines are matched to the library's tracks:
 //   playlist.tracks  = [track], in the file's order (duplicates kept)
 //   playlist.missing = number of lines that matched no track
+//   playlist.outside = how many of those climb above the picked folder (picked too low)
 // It then also has folders: [], playlists: [] and sub: Map(), so it can be viewed like a folder.
 //
-// Each line is a path relative to the playlist file (../Classical/Bach/01.flac), as create-playlist
+// Each line is a path relative to the playlist file (Classical/Bach/01.flac), as create-playlist
 // and most players write them; a line starting with / is from the picked folder. Lines starting
 // with # (#EXTM3U, #EXTINF) are skipped. Paths are compared in Unicode NFC form, because iCloud can
 // hand names over decomposed (an é as e plus an accent). A path that climbs above the picked
@@ -113,7 +114,7 @@ async function readPlaylist(list, library) {
 
   const text = await list.file.text();
   const tracks = [];
-  let missing = 0;
+  let missing = 0, outside = 0;
   for (let line of text.replace(/^\uFEFF/, '').split(/\r?\n/)) {
     line = line.trim().replace(/\\/g, '/');
     if (!line || line.startsWith('#')) continue;
@@ -124,9 +125,10 @@ async function readPlaylist(list, library) {
       else if (part && part !== '.') path.push(part);
     }
     const track = inside && library.index.get(`/${path.join('/')}`.normalize('NFC'));
-    if (track) tracks.push(track); else missing++;
+    if (track) tracks.push(track);
+    else { missing++; if (!inside) outside++; }
   }
-  return Object.assign(list, { tracks, missing, folders: [], playlists: [], sub: new Map() });
+  return Object.assign(list, { tracks, missing, outside, folders: [], playlists: [], sub: new Map() });
 }
 
 // ------------------------------------------------------------------ saved state
@@ -186,7 +188,7 @@ const view = {
     }
     if (this.root !== root || this.folder.isList) return;  // another folder was picked meanwhile
     this.enter(list);
-    if (list.missing && !quiet) ui.toast(missingText(list));
+    if (list.missing && list.tracks.length && !quiet) ui.toast(missingText(list));
   },
 
   enter(folder) {
@@ -217,8 +219,18 @@ const view = {
   },
 };
 
-const missingText = ({ missing: n, title }) => `${n} track${n > 1 ? 's' : ''} in "${title}" could not ` +
-  `be found. ${n > 1 ? 'They' : 'It'} may have been moved or deleted, or be outside the folder you opened.`;
+// Why some of a playlist's tracks are missing. If they all lie above the picked folder (a playlist
+// with ../ paths, opened from a folder too low), the fix is to open a folder higher up.
+function missingText({ tracks, missing: n, outside, title }) {
+  const count = `${n === 1 ? '1 track' : `${n} tracks`} in "${title}"`;
+  if (outside === n) {
+    const root = folderName(view.root.name);
+    return `${tracks.length ? count : `The tracks in "${title}"`} ${tracks.length && n === 1 ? 'is' : 'are'} ` +
+      `outside ${root}, the folder you opened. Tap ${root} at the top and open a folder higher up.`;
+  }
+  return `${count} could not be found. ${n > 1 ? 'They' : 'It'} may have been moved or deleted, or be ` +
+    'outside the folder you opened.';
+}
 
 // ------------------------------------------------------------------ player
 
@@ -617,8 +629,9 @@ const ui = {
   // A folder: its playlists, then subfolders, then tracks. A playlist: its tracks in its order,
   // and a note if some of its lines matched no track.
   renderFolder() {
-    const folder = view.folder, { folders, tracks, playlists } = folder;
+    const folder = view.folder, { folders, tracks } = folder;
     const list = folder.isList ? folder : null;
+    const { playlists } = folder;
     this.renderHeader();
     this.renderCrumbs();
     $('#count').textContent = tracks.length ? `${tracks.length} track${tracks.length > 1 ? 's' : ''}` : '';
@@ -646,9 +659,11 @@ const ui = {
         return node;
       })));
     }
-    if (list?.missing) groups.push(el('p', { className: 'note', textContent: missingText(list) }));
+    if (list?.missing && tracks.length) groups.push(el('p', { className: 'note', textContent: missingText(list) }));
     if (!tracks.length && !folders.length && !playlists.length) {
-      groups.unshift(el('p', { className: 'empty', textContent: list ? 'None of this playlist\'s tracks are in this folder.' : 'No subfolders or audio files here.' }));
+      const text = list ? (list.missing ? missingText(list) : 'This playlist is empty.')
+        : 'No subfolders or audio files here.';
+      groups.push(el('p', { className: 'empty', textContent: text }));
     }
     $('#list').replaceChildren(...groups);
     scrollTo(0, 0);

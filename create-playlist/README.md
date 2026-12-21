@@ -2,12 +2,12 @@
 
 `create-playlist` creates and edits `.m3u8` playlists for Attacca from music in iCloud Drive. It
 runs on Linux in a terminal, shows iCloud Drive as a folder tree (Textual), and reads and writes
-playlists with rclone. A playlist goes in the `Playlists` folder of the top-level folder that holds its tracks,
-e.g. `/Music/Playlists/<name>.m3u8` for tracks anywhere under `/Music`, with paths relative to the
-playlist (`../Classical/Bach/01 - Prelude.flac`). Open that top-level folder in Attacca to see it.
+playlists with rclone. A playlist goes directly in the top-level folder that holds its tracks,
+e.g. `/Music/<name>.m3u8` for tracks anywhere under `/Music`, with paths relative to the playlist
+(`Classical/Bach/01 - Prelude.flac`). Attacca lists it in that folder, next to its subfolders.
 Tracks from different top-level folders can't share a playlist.
 
-Attacca 3.3.0 and later lists these playlists and plays them; see the Attacca README.
+Attacca 3.4.0 and later lists these playlists and plays them; see the Attacca README.
 
 ## Requirements
 - Python 3.9 or later with `venv` (Ubuntu: `sudo apt install python3-venv`)
@@ -86,7 +86,7 @@ right. Tab moves between them. The keys for the focused pane show at the bottom 
 
 ### Folder tree (left)
 Folders are listed from iCloud Drive when you open them, so only the first open of each is slow.
-Hidden folders and `Playlists` folders are not shown; only audio files are.
+Hidden folders are not shown; of files, only audio files are.
 
 | Key | Does |
 |---|---|
@@ -113,8 +113,8 @@ count and `(not saved)` when there are changes.
 ### Anywhere
 | Key | Does |
 |---|---|
-| Ctrl-S | Save. Asks for the name and shows where it will go, e.g. `/Music/Playlists/Evening.m3u8`. Asks before replacing a different playlist with the same name |
-| Ctrl-O | Open a saved playlist to edit. Lists every `.m3u8` in each top-level folder's `Playlists` |
+| Ctrl-S | Save. Asks for the name and shows where it will go, e.g. `/Music/Evening.m3u8`. Asks before replacing a different playlist with the same name |
+| Ctrl-O | Open a saved playlist to edit. Lists every `.m3u8` directly in each top-level folder |
 | Ctrl-N | Start a new, empty playlist |
 | q or Ctrl-C | Quit. Press twice if the playlist isn't saved |
 
@@ -134,7 +134,7 @@ the list and is saved back. Remove it on the right.
 ```
 #EXTM3U
 #EXTINF:-1,01 - Prelude
-../Classical/Bach/01 - Prelude.flac
+Classical/Bach/01 - Prelude.flac
 ```
 UTF-8, one track per line, paths relative to the playlist with forward slashes. Other players
 such as VLC can read it too.
