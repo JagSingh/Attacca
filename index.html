@@ -84,7 +84,7 @@
   .row + .row { border-top: 1px solid var(--line); }
   .row:active { background: var(--pressed); }
   .row .icon { flex: none; width: 22px; height: 22px; color: var(--faint); }
-  .row.folder .icon { color: var(--muted); }
+  .row.folder .icon, .row.playlist .icon { color: var(--muted); }
   .row .name { flex: 1; min-width: 0; overflow: hidden; white-space: nowrap; }   /* truncated in app.js */
   .row.track .icon { width: 24px; height: 24px; color: var(--muted); }
   svg.ext text { font: 800 9.5px -apple-system, system-ui, sans-serif; fill: currentColor; text-anchor: middle; }
@@ -92,6 +92,7 @@
   .row.playing .icon { color: var(--text); }
   .row.playing .name { font-weight: 600; }
   .empty { text-align: center; color: var(--muted); padding: 80px 20px; }
+  .note { margin: 18px 4px 0; font-size: 14px; color: var(--muted); }
 
   /* player */
   #player { position: fixed; inset: auto 0 0; z-index: 10; padding-bottom: var(--bottom); background: var(--bar);

@@ -1,8 +1,8 @@
-// Attacca: plays every audio file in a folder, in file-name order.
+// Attacca: plays every audio file in a folder, in file-name order, or the tracks of a playlist.
 // iPhone web app (Safari, iOS 18.4+). No build step, no dependencies.
 'use strict';
 
-const VERSION = '3.2.0';
+const VERSION = '3.3.0';
 
 // ------------------------------------------------------------------ platform
 
@@ -30,6 +30,7 @@ const PLAYABLE = new Set(Object.keys(TYPES).filter(ext => probe.canPlayType(TYPE
 const extension = name => name.includes('.') ? name.slice(name.lastIndexOf('.') + 1).toLowerCase() : '';
 const stripExtension = name => name.includes('.') ? name.slice(0, name.lastIndexOf('.')) : name;
 const isAudio = name => PLAYABLE.has(extension(name));
+const isPlaylist = name => ['m3u8', 'm3u'].includes(extension(name));
 // iCloud Drive's own folder is named com~apple~CloudDocs on disk.
 const folderName = name => name === 'com~apple~CloudDocs' ? 'iCloud Drive' : name;
 
@@ -41,20 +42,28 @@ const byName = (a, b) => collator.compare(a.name, b.name);
 
 // Safari's folder picker returns every file in the folder as a flat list with relative paths.
 // It is turned into a tree once:
-//   folder = { name, key, folders: [folder], tracks: [track], sub: Map(name -> folder) }
-//   track  = { name, title, key, file, folder }
+//   folder   = { name, key, folders: [folder], tracks: [track], playlists: [playlist], sub: Map(name -> folder) }
+//   track    = { name, title, key, file, folder }
+//   playlist = { name, title, key, dir, file, isList: true }, plus its tracks once read (see below)
 // key is the path below the picked folder ('/Sub/Track.opus'); it identifies an item across
 // visits. Hidden files and folders, and files Safari cannot play, are left out.
+//
+// A playlist (.m3u8 or .m3u) is listed in the folder that holds it, except that one inside a
+// folder named Playlists is listed in the folder above, where create-playlist saves them
+// (Music/Playlists/Evening.m3u8 shows in Music). The root also gets lists: Map(key -> playlist).
 function buildLibrary(files) {
-  const newFolder = (name, key) => ({ name, key, folders: [], tracks: [], sub: new Map() });
+  const newFolder = (name, key) => ({ name, key, folders: [], tracks: [], playlists: [], sub: new Map() });
   const root = newFolder(files[0]?.webkitRelativePath.split('/')[0] || 'Music', '');
+  root.lists = new Map();
 
   for (const file of files) {
     const parts = (file.webkitRelativePath || file.name).split('/');
     if (parts.length > 1) parts.shift();                   // the picked folder itself
-    if (parts.some(p => p.startsWith('.')) || !isAudio(file.name)) continue;
+    const list = isPlaylist(file.name);
+    if (parts.some(p => p.startsWith('.')) || !(list || isAudio(file.name))) continue;
+    const dirs = parts.slice(0, -1);
     let folder = root;
-    for (const name of parts.slice(0, -1)) {
+    for (const name of list && dirs.at(-1) === 'Playlists' ? dirs.slice(0, -1) : dirs) {
       let sub = folder.sub.get(name);
       if (!sub) {
         sub = newFolder(name, `${folder.key}/${name}`);
@@ -63,20 +72,67 @@ function buildLibrary(files) {
       }
       folder = sub;
     }
-    folder.tracks.push({ name: file.name, title: stripExtension(file.name), key: `${folder.key}/${file.name}`, file, folder });
+    if (list) {
+      const playlist = { name: file.name, title: stripExtension(file.name), key: `/${parts.join('/')}`,
+        dir: dirs.map(d => `/${d}`).join(''), file, isList: true };
+      folder.playlists.push(playlist);
+      root.lists.set(playlist.key, playlist);
+    } else {
+      folder.tracks.push({ name: file.name, title: stripExtension(file.name), key: `${folder.key}/${file.name}`, file, folder });
+    }
   }
 
   (function sort(folder) {
     folder.folders.sort(byName);
     folder.tracks.sort(byName);
+    folder.playlists.sort(byName);
     folder.folders.forEach(sort);
   })(root);
   return root;
 }
 
+// ------------------------------------------------------------------ playlists
+
+// A playlist is read when it is first opened, and its lines are matched to the library's tracks:
+//   playlist.tracks  = [track], in the file's order (duplicates kept)
+//   playlist.missing = number of lines that matched no track
+// It then also has folders: [], playlists: [] and sub: Map(), so it can be viewed like a folder.
+//
+// Each line is a path relative to the playlist file (../Classical/Bach/01.flac), as create-playlist
+// and most players write them; a line starting with / is from the picked folder. Lines starting
+// with # (#EXTM3U, #EXTINF) are skipped. Paths are compared in Unicode NFC form, because iCloud can
+// hand names over decomposed (an é as e plus an accent). A path that climbs above the picked
+// folder cannot match: those tracks are outside what Safari handed over.
+async function readPlaylist(list, library) {
+  if (list.tracks) return list;
+  library.index ??= (function index(folder, map) {
+    for (const t of folder.tracks) map.set(t.key.normalize('NFC'), t);
+    for (const f of folder.folders) index(f, map);
+    return map;
+  })(library, new Map());
+
+  const text = await list.file.text();
+  const tracks = [];
+  let missing = 0;
+  for (let line of text.replace(/^\uFEFF/, '').split(/\r?\n/)) {
+    line = line.trim().replace(/\\/g, '/');
+    if (!line || line.startsWith('#')) continue;
+    const path = line.startsWith('/') ? [] : list.dir.split('/').slice(1);
+    let inside = true;
+    for (const part of line.split('/')) {
+      if (part === '..') inside = path.pop() !== undefined && inside;
+      else if (part && part !== '.') path.push(part);
+    }
+    const track = inside && library.index.get(`/${path.join('/')}`.normalize('NFC'));
+    if (track) tracks.push(track); else missing++;
+  }
+  return Object.assign(list, { tracks, missing, folders: [], playlists: [], sub: new Map() });
+}
+
 // ------------------------------------------------------------------ saved state
 
-// localStorage 'attacca': { root: folder name, path: [subfolder names], playing: { key, pos } }
+// localStorage 'attacca': { root: folder name, path: [subfolder names], list: playlist key or null,
+//   playing: { key, pos, list: playlist key or null } }
 const store = {
   get() {
     try { return JSON.parse(localStorage.getItem('attacca')) || {}; } catch { return {}; }
@@ -89,15 +145,15 @@ const store = {
 // ------------------------------------------------------------------ navigation
 
 // The folder being viewed. Entering a folder pushes a history entry, so the breadcrumb and the
-// back gesture share one stack.
+// back gesture share one stack. A playlist is viewed like a folder, as the last step of the path.
 const view = {
   root: null,
-  path: [],                                                // folders below root
+  path: [],                                                // folders below root, maybe a playlist last
 
   get folder() { return this.path.at(-1) ?? this.root; },
 
-  // A newly picked folder. The same folder as last time returns to the subfolder that was being
-  // viewed and, on a fresh visit, resumes the saved track. A different folder starts clean.
+  // A newly picked folder. The same folder as last time returns to the subfolder or playlist that
+  // was being viewed and, on a fresh visit, resumes the saved track. A different folder starts clean.
   open(root) {
     const saved = store.get();
     const same = saved.root === root.name;
@@ -114,7 +170,23 @@ const view = {
     store.set({ root: root.name, playing: same ? saved.playing : null });
     this.save();
     ui.renderFolder();
+    const list = same && saved.list && root.lists.get(saved.list);
+    if (list) this.openList(list, true);
     if (same && saved.playing && !player.track) player.resumeSaved(root, saved.playing);
+  },
+
+  // Reads the playlist if needed, then shows it. Quiet: on return to it, without the toast.
+  async openList(list, quiet = false) {
+    const root = this.root;
+    try {
+      await readPlaylist(list, root);
+    } catch {
+      ui.toast(`Could not read the playlist "${list.title}". If it is in iCloud Drive, try again in a moment.`);
+      return;
+    }
+    if (this.root !== root || this.folder.isList) return;  // another folder was picked meanwhile
+    this.enter(list);
+    if (list.missing && !quiet) ui.toast(missingText(list));
   },
 
   enter(folder) {
@@ -139,8 +211,14 @@ const view = {
     ui.renderFolder();
   },
 
-  save() { store.set({ path: this.path.map(f => f.name) }); },
+  save() {
+    const list = this.folder.isList ? this.folder : null;
+    store.set({ path: this.path.filter(f => !f.isList).map(f => f.name), list: list?.key ?? null });
+  },
 };
+
+const missingText = ({ missing: n, title }) => `${n} track${n > 1 ? 's' : ''} in "${title}" could not ` +
+  `be found. ${n > 1 ? 'They' : 'It'} may have been moved or deleted, or be outside the folder you opened.`;
 
 // ------------------------------------------------------------------ player
 
@@ -151,7 +229,8 @@ const audio = new Audio();
 audio.preload = 'auto';
 
 const player = {
-  queue: [],             // tracks of the folder being played
+  queue: [],             // tracks of the folder or playlist being played
+  list: null,            // the playlist being played, or null for a folder
   index: 0,
   url: '',               // object URL of the loaded track; empty when none is loaded
   pending: null,         // saved position, applied once Safari has read the track's length
@@ -178,12 +257,21 @@ const player = {
 
   // ---- controls
 
-  play(tracks, i, pos = 0) {
+  play(tracks, i, pos = 0, list = null) {
     this.queue = tracks;
+    this.list = list;
     this.start(i, pos);
   },
 
-  resumeSaved(root, { key, pos }) {
+  // The saved track, in the playlist it was playing from if there was one, otherwise in its folder.
+  async resumeSaved(root, { key, pos, list: listKey }) {
+    const list = listKey && root.lists.get(listKey);
+    if (list) {
+      try { await readPlaylist(list, root); } catch {}
+      const i = list.tracks?.findIndex(t => t.key === key) ?? -1;
+      if (i !== -1 && view.root === root && !this.track) { this.play(list.tracks, i, pos, list); return; }
+    }
+    if (view.root !== root || this.track) return;
     const names = key.split('/').slice(1);
     const name = names.pop();
     let folder = root;
@@ -264,7 +352,7 @@ const player = {
     this.pending = null;
   },
 
-  // The end of the folder: nothing loaded; Play starts the last track again.
+  // The end of the folder or playlist: nothing loaded; Play starts the last track again.
   finish() {
     this.unload();
     store.set({ playing: null });
@@ -275,6 +363,7 @@ const player = {
   reset() {
     this.unload();
     this.queue = [];
+    this.list = null;
     this.index = 0;
     this.changed();
   },
@@ -359,7 +448,7 @@ const player = {
     if (!this.active) return;
     if (!force && Date.now() - this.lastSave < 15000) return;
     this.lastSave = Date.now();
-    store.set({ playing: { key: this.track.key, pos: Math.floor(this.position) } });
+    store.set({ playing: { key: this.track.key, pos: Math.floor(this.position), list: this.list?.key ?? null } });
   },
 
   changed() {
@@ -414,7 +503,7 @@ const lockScreen = {
     if (!t || !player.active) { session.metadata = null; return; }
     if (session.metadata?.title !== t.title) {
       session.metadata = new MediaMetadata({
-        title: t.title, album: folderName(t.folder.name), artist: 'Attacca',
+        title: t.title, album: player.list ? player.list.title : folderName(t.folder.name), artist: 'Attacca',
         artwork: [{ src: 'icons/icon-512.png', sizes: '512x512', type: 'image/png' }],
       });
     }
@@ -439,6 +528,7 @@ const ICONS = {
   folder: '<svg viewBox="0 0 24 24"><path d="M3 6.5A1.5 1.5 0 0 1 4.5 5h4.6l2 2h8.4A1.5 1.5 0 0 1 21 8.5v9a1.5 1.5 0 0 1-1.5 1.5h-15A1.5 1.5 0 0 1 3 17.5z"/></svg>',
   playing: '<svg viewBox="0 0 24 24"><path d="M4 9h4l5-4v14l-5-4H4z"/><path class="stroke" d="M16 8.5a5 5 0 0 1 0 7M18.5 6a8.5 8.5 0 0 1 0 12"/></svg>',
   chevron: '<svg viewBox="0 0 24 24"><path class="stroke" d="M9 5l7 7-7 7"/></svg>',
+  playlist: '<svg viewBox="0 0 24 24"><path class="stroke" d="M4 6h11M4 11h11M4 16h6"/><path d="M15 14.5v5.2a2.3 2.3 0 1 1-1.5-2.15V12.5l5.5-1.5v2.2z"/></svg>',
 };
 
 // File type icon: the extension itself, set diagonally to use the whole square.
@@ -524,32 +614,42 @@ const ui = {
       versionLine());
   },
 
+  // A folder: its playlists, then subfolders, then tracks. A playlist: its tracks in its order,
+  // and a note if some of its lines matched no track.
   renderFolder() {
-    const { folders, tracks } = view.folder;
+    const folder = view.folder, { folders, tracks, playlists } = folder;
+    const list = folder.isList ? folder : null;
     this.renderHeader();
     this.renderCrumbs();
     $('#count').textContent = tracks.length ? `${tracks.length} track${tracks.length > 1 ? 's' : ''}` : '';
 
     const row = (cls, name, icon, onclick) => {
       const node = el('button', { className: `row ${cls}`, onclick });
-      node.innerHTML = `<span class="icon">${icon}</span><span class="name"></span>${cls === 'folder' ? `<span class="chevron">${ICONS.chevron}</span>` : ''}`;
+      node.innerHTML = `<span class="icon">${icon}</span><span class="name"></span>${cls === 'track' ? '' : `<span class="chevron">${ICONS.chevron}</span>`}`;
       node.querySelector('.name').dataset.full = name;
       return node;
     };
     const groups = [];
+    if (playlists.length) {
+      groups.push(el('div', { className: 'group' },
+        ...playlists.map(p => row('playlist', p.title, ICONS.playlist, () => view.openList(p)))));
+    }
     if (folders.length) {
       groups.push(el('div', { className: 'group' },
         ...folders.map(f => row('folder', f.name, ICONS.folder, () => view.enter(f)))));
     }
     if (tracks.length) {
       groups.push(el('div', { className: 'group' }, ...tracks.map((t, i) => {
-        const node = row('track', t.title, '', () => player.play(tracks, i));
+        const node = row('track', t.title, '', () => player.play(tracks, i, 0, list));
         node.dataset.key = t.key;
         node.dataset.ext = extension(t.name);
         return node;
       })));
     }
-    if (!groups.length) groups.push(el('p', { className: 'empty', textContent: 'No subfolders or audio files here.' }));
+    if (list?.missing) groups.push(el('p', { className: 'note', textContent: missingText(list) }));
+    if (!tracks.length && !folders.length && !playlists.length) {
+      groups.unshift(el('p', { className: 'empty', textContent: list ? 'None of this playlist\'s tracks are in this folder.' : 'No subfolders or audio files here.' }));
+    }
     $('#list').replaceChildren(...groups);
     scrollTo(0, 0);
     this.markPlaying(true);
@@ -558,7 +658,7 @@ const ui = {
   },
 
   renderCrumbs() {
-    const names = [view.root, ...view.path].map(f => folderName(f.name));
+    const names = [view.root, ...view.path].map(f => f.isList ? f.title : folderName(f.name));
     $('#crumbs').replaceChildren(...names.flatMap((name, depth) => {
       const crumb = depth === names.length - 1
         ? el('span', { className: 'crumb current', textContent: name })
@@ -589,7 +689,7 @@ const ui = {
     for (const id of ['#prev', '#play', '#next']) $(id).disabled = !t;
     const f = view.root && view.folder;
     const hint = !f || f.tracks.length ? 'Tap a track in the list above to start playing the music.'
-      : f.folders.length ? 'Open a folder above to see its tracks.'
+      : f.folders.length || f.playlists.length ? 'Open a folder or playlist above to see its tracks.'
       : '';                                                // the list itself says the folder is empty
     $('#now-name').textContent = t ? t.name : hint;
     $('#now-index').textContent = t ? `${player.index + 1} of ${player.queue.length}` : '';
@@ -651,7 +751,7 @@ function onPicked(files) {
     return;
   }
   const library = buildLibrary(files);
-  if (!library.folders.length && !library.tracks.length) {
+  if (!library.folders.length && !library.tracks.length && !library.playlists.length) {
     ui.toast(`"${folderName(library.name)}" has no audio files Attacca can play.`);
     return;
   }

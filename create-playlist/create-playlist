@@ -1,0 +1,8 @@
+#!/usr/bin/env bash
+# Runs create-playlist.py with this folder's venv. Set up the venv first: see README.md.
+here=$(dirname "$(readlink -f "$0")")
+if [[ ! -x $here/.venv/bin/python ]]; then
+  echo "No venv in $here. Set it up first: see $here/README.md" >&2
+  exit 1
+fi
+exec "$here/.venv/bin/python" "$here/create-playlist.py" "$@"

@@ -1,0 +1,2 @@
+# Direct dependency, pinned. After changing it, update the venv: see README.md.
+textual==8.2.8

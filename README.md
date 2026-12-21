@@ -5,7 +5,7 @@
 *attacca* (It.): go straight into the next movement without a pause.
 
 An iPhone web app that plays every audio file in a folder, from iCloud Drive or the phone, start
-to finish in file-name order. Files stay on the phone; nothing is uploaded. Plain HTML, CSS and
+to finish in file-name order, or the tracks of a playlist in the playlist's order. Files stay on the phone; nothing is uploaded. Plain HTML, CSS and
 JavaScript: no build step, no dependencies.
 
 ## Requirements
@@ -17,12 +17,14 @@ JavaScript: no build step, no dependencies.
 ## Use
 1. Tap **Open Folder in the Files App to Play**, pick a folder, tap **Open**.
 2. Browse subfolders; tap a track to play from there to the end of its folder.
+   Playlists show at the top of a folder: tap one to see its tracks, then tap a track to play
+   from there to the end of the playlist.
 3. Tap the folder name at the top to pick again; tap a parent in the breadcrumb
    (`Music : Bach`) to go up.
 
 Safari cannot keep access to a folder between visits, so each visit starts with that one tap.
-The picker opens in the last folder used; Attacca then returns to the subfolder you were viewing
-and resumes the last track where you left it.
+The picker opens in the last folder used; Attacca then returns to the subfolder or playlist you
+were viewing and resumes the last track where you left it.
 
 Pick an album or a modest collection rather than all of iCloud Drive: Safari lists every file in
 the folder before handing anything over, so a very large folder is slow to open.
@@ -67,12 +69,24 @@ time has moved forward; the spinner shows until then.
   (a call, YouTube). When the app stopped it, a message asks for a tap; that
   tap is a new start with its own check, and Safari honours a play from a tap.
 
+**Playlists.** `.m3u8` and `.m3u` files in the picked folder are listed as playlists: in the
+folder that holds them, or, for one inside a folder named `Playlists`, in the folder above it
+(`Music/Playlists/Evening.m3u8` shows in `Music`). `create-playlist/` makes them in that form.
+A playlist is read when first opened (`readPlaylist()`): each line is a path relative to the
+playlist file (`../Classical/Bach/01.flac`), matched to a track already in the library, so
+nothing extra is read from iCloud. Names are compared in Unicode NFC form, since iCloud can
+hand them over decomposed. Lines starting with `#` are skipped; lines that match no track are
+counted and reported. A playlist then shows and plays like a folder whose tracks are in the
+playlist's order. Its tracks must be inside the picked folder: open the folder that holds the
+`Playlists` folder, or one above it.
+
 **Lock screen.** The `<audio>` element gives the lock screen play, pause and the position;
-previous, next and scrub go to the player, which moves through the folder. The audio session is
+previous, next and scrub go to the player, which moves through the folder or playlist. When a
+playlist is playing, the lock screen shows its name where it otherwise shows the folder's. The audio session is
 `playback`, so music keeps going when locked and ignores the silent switch.
 
-**Saved state.** In `localStorage`: the picked folder's name, the subfolder being viewed, and
-the track and position (every 15 s, on track change, on pause and when the screen turns off).
+**Saved state.** In `localStorage`: the picked folder's name, the subfolder or playlist being
+viewed, and the track, the playlist it is playing from, and the position (every 15 s, on track change, on pause and when the screen turns off).
 The same folder restores both; a different folder clears them.
 
 **Offline.** `sw.js` serves the app's own files from its cache at once, so a launch never waits
@@ -112,7 +126,14 @@ Each way a track starts should show the spinner briefly, then the time moving:
 5. Play after a pause, in the app
 6. Play from the lock screen, Control Center, Bluetooth or the car
 7. Playback resumes after a phone call or Siri
+8. A playlist: tap a track in it, let it run into the next one (the next in the playlist, not
+   its folder), then close and reopen the folder: the playlist and track come back
 
 ## Versions
 The version shows at the bottom of the start screen (`VERSION` in `app.js`); changes are in the
 commit history.
+
+## create-playlist
+`create-playlist/` holds `create-playlist`, a Linux terminal tool that creates and edits `.m3u8`
+playlists from music in iCloud Drive, saved in each top-level folder's `Playlists`. See
+[create-playlist/README.md](create-playlist/README.md) for setup and keys.
