@@ -1,8 +1,4 @@
-#!/usr/bin/env python3
-"""create-playlist - create an .m3u8 playlist from music in iCloud Drive (or any rclone remote).
-
-Usage:   create-playlist/create-playlist ["Playlist name"] [remote:]      (--version prints the version)
-Default: remote = $ATTACCA_REMOTE, or icloud:. The name is asked for when saving.
+"""The screens (Textual).
 
 Left, the folder tree, starting at the top of the remote. A folder is listed when you open it.
   Enter / Right   open or close a folder
@@ -16,136 +12,27 @@ file-name order. Tab moves here; then:
 Ctrl-O opens a saved playlist to edit, Ctrl-N starts a new one, Ctrl-S saves.
 q or Ctrl-C quits (press twice if the playlist isn't saved).
 
-Saved as <top folder>/<name>.m3u8, where <top folder> is the top-level folder that holds every
-ticked track (/Music/Evening.m3u8 for tracks anywhere under /Music). Paths are relative to the
-playlist (Classical/Bach/01 - Prelude.flac). Attacca lists it in that folder, next to its subfolders.
-Needs rclone (with the remote set up) and the venv in this folder: see README.md.
+rclone runs in worker threads, so the screen never waits on iCloud.
 """
-import json
-import os
 import posixpath
-import re
-import shutil
-import subprocess
-import sys
 from dataclasses import dataclass
 
-try:
-    from rich.text import Text
-    from textual import work
-    from textual.app import App, ComposeResult
-    from textual.binding import Binding
-    from textual.containers import Horizontal, Vertical
-    from textual.screen import ModalScreen
-    from textual.widgets import Footer, Input, Label, OptionList, Tree
-except ImportError:
-    sys.exit("Textual is not installed. Set up the venv: see create-playlist/README.md")
+from rich.text import Text
+from textual import work
+from textual.app import App, ComposeResult
+from textual.binding import Binding
+from textual.containers import Horizontal, Vertical
+from textual.screen import ModalScreen
+from textual.widgets import Footer, Input, Label, OptionList, Tree
 
-VERSION = "1.3.0"
-
-# Same file types as Attacca
-AUDIO = {".mp3", ".m4a", ".m4b", ".mp4", ".aac", ".flac", ".ogg", ".oga", ".opus",
-         ".wav", ".aif", ".aiff", ".caf", ".webm"}
+from . import VERSION
+from .library import (exists, find_playlists, list_folder, list_tracks, natural, read_playlist,
+                      save_folder, write_playlist)
 
 
-# ---------------------------------------------------------------- rclone and playlist logic
+def plural(n, word):
+    return f"{n} {word}{'' if n == 1 else 's'}"
 
-def natural(s):
-    """Sort key with numbers compared as numbers, so Track 2 comes before Track 10."""
-    return [(0, int(p), "") if p.isdigit() else (1, 0, p.casefold()) for p in re.split(r"(\d+)", s)]
-
-
-def at(remote, path):
-    """remote + folder path -> rclone path ("icloud:" + "Music" -> "icloud:Music")."""
-    if not path:
-        return remote
-    return remote + path if remote.endswith(":") else remote.rstrip("/") + "/" + path
-
-
-def rclone(*args, stdin=None):
-    r = subprocess.run(["rclone", *args], input=stdin, capture_output=True, text=True)
-    if r.returncode:
-        lines = r.stderr.strip().splitlines()
-        raise RuntimeError(lines[-1] if lines else f"rclone exited with {r.returncode}")
-    return r.stdout
-
-
-def visible(rel):
-    """Hidden files and folders are left out everywhere."""
-    return not any(p.startswith(".") for p in rel.split("/"))
-
-
-def is_audio(name):
-    return posixpath.splitext(name)[1].lower() in AUDIO
-
-
-def join(folder, rel):
-    return f"{folder}/{rel}" if folder else rel
-
-
-def list_folder(remote, path):
-    """One level of a folder: (subfolders, audio files), as paths from the top, natural order."""
-    items = json.loads(rclone("lsjson", "--no-modtime", "--no-mimetype", at(remote, path)) or "[]")
-    shown = [i for i in items if visible(i["Name"])]
-    dirs = sorted((join(path, i["Name"]) for i in shown if i["IsDir"]), key=natural)
-    files = sorted((join(path, i["Name"]) for i in shown
-                    if not i["IsDir"] and is_audio(i["Name"])), key=natural)
-    return dirs, files
-
-
-def list_tracks(remote, path):
-    """Every audio file under a folder, at any depth, in file-name order."""
-    items = json.loads(rclone("lsjson", "-R", "--files-only", "--no-modtime", "--no-mimetype",
-                              at(remote, path)) or "[]")
-    rels = [i["Path"] for i in items if visible(i["Path"]) and is_audio(i["Path"])]
-    return [join(path, r) for r in sorted(rels, key=natural)]
-
-
-def save_folder(tracks):
-    """The top-level folder holding every track, where the playlist goes. None if there isn't
-    one: tracks from different top-level folders, or files sitting at the top itself."""
-    tops = {t.split("/")[0] if "/" in t else "" for t in tracks}
-    return tops.pop() if len(tops) == 1 and "" not in tops else None
-
-
-def parse_playlist(text, folder):
-    """Track paths (from the top of the remote) listed in the playlist <folder>/x.m3u8."""
-    base = folder
-    out = []
-    for line in text.lstrip("\ufeff").splitlines():
-        line = line.strip().replace("\\", "/")
-        if not line or line.startswith("#"):
-            continue
-        if line.startswith("/"):              # from the top of the remote
-            path = posixpath.normpath(line.lstrip("/"))
-        else:                                 # relative to the playlist, as this tool writes
-            path = posixpath.normpath(posixpath.join(base, line))
-        if not path.startswith("..") and path not in out:      # above the top: skipped
-            out.append(path)
-    return out
-
-
-def find_playlists(remote, tops):
-    """(folder, name) of every .m3u8 directly in each top-level folder, natural order."""
-    found = []
-    for top in tops:
-        try:
-            names = rclone("lsf", "--files-only", at(remote, top)).splitlines()
-        except RuntimeError:
-            continue
-        found += [(top, n[:-5]) for n in names if n.lower().endswith(".m3u8") and not n.startswith(".")]
-    return sorted(found, key=lambda f: (natural(f[0]), natural(f[1])))
-
-
-def playlist_text(tracks, folder):
-    lines = ["#EXTM3U"]
-    for t in tracks:
-        title = posixpath.splitext(posixpath.basename(t))[0]
-        lines += [f"#EXTINF:-1,{title}", t[len(folder) + 1:]]
-    return "\n".join(lines) + "\n"
-
-
-# ---------------------------------------------------------------- interface
 
 @dataclass
 class Entry:
@@ -153,6 +40,8 @@ class Entry:
     is_dir: bool
     loaded: bool = False
 
+
+# ---------------------------------------------------------------- widgets and dialogs
 
 class FolderTree(Tree):
     BINDINGS = [
@@ -163,7 +52,7 @@ class FolderTree(Tree):
     ]
 
 
-class PlaylistView(OptionList):
+class TrackList(OptionList):
     BINDINGS = [
         Binding("shift+up", "app.move(-1)", "Move up"),
         Binding("shift+down", "app.move(1)", "Move down"),
@@ -173,18 +62,26 @@ class PlaylistView(OptionList):
     ]
 
 
-class SaveScreen(ModalScreen):
+class Dialog(ModalScreen):
+    """A box in the middle of the screen. Esc closes it with no answer."""
     BINDINGS = [Binding("escape", "cancel", "Cancel")]
 
-    def __init__(self, title, folder):
+    def action_cancel(self):
+        self.dismiss(None)
+
+
+class SaveDialog(Dialog):
+    """Asks for the name; shows where the playlist will go. Answers (name, folder)."""
+
+    def __init__(self, name, folder):
         super().__init__()
-        self.title_text, self.folder = title, folder
+        self.initial, self.folder = name, folder
 
     def compose(self) -> ComposeResult:
         with Vertical(id="dialog"):
             yield Label("Playlist name")
-            yield Input(self.title_text, id="name")
-            yield Label(self.where(self.title_text), id="where", classes="hint")
+            yield Input(self.initial, id="name")
+            yield Label(self.where(self.initial), id="where", classes="hint")
             yield Label("Enter: save   Esc: cancel", classes="hint")
 
     def where(self, name):
@@ -196,9 +93,6 @@ class SaveScreen(ModalScreen):
     def on_input_changed(self, event):
         self.query_one("#where", Label).update(Text(self.where(event.value)))
 
-    def action_cancel(self):
-        self.dismiss(None)
-
     def on_input_submitted(self, event):
         name = event.value.strip()
         if not name or "/" in name:
@@ -207,8 +101,8 @@ class SaveScreen(ModalScreen):
         self.dismiss((name, self.folder))
 
 
-class OpenScreen(ModalScreen):
-    BINDINGS = [Binding("escape", "cancel", "Cancel")]
+class OpenDialog(Dialog):
+    """Lists saved playlists. Answers the chosen (folder, name)."""
 
     def __init__(self, playlists):
         super().__init__()
@@ -228,11 +122,9 @@ class OpenScreen(ModalScreen):
     def on_option_list_option_selected(self, event):
         self.dismiss(self.playlists[event.option_index])
 
-    def action_cancel(self):
-        self.dismiss(None)
 
-
-class Confirm(ModalScreen):
+class Confirm(Dialog):
+    """A yes/no question. Answers True or False (Esc is no)."""
     BINDINGS = [Binding("y", "answer(True)", "Yes"), Binding("n,escape", "answer(False)", "No")]
 
     def __init__(self, question):
@@ -248,10 +140,12 @@ class Confirm(ModalScreen):
         self.dismiss(yes)
 
 
+# ---------------------------------------------------------------- the app
+
 class PlaylistMaker(App):
     CSS = """
-    #tree, #playlist { width: 1fr; border: round $accent; }
-    SaveScreen, OpenScreen, Confirm { align: center middle; }
+    #tree, #tracks { width: 1fr; border: round $accent; }
+    Dialog { align: center middle; }
     #pick { height: auto; max-height: 16; }
     #dialog { width: 72; height: auto; border: round $accent; background: $surface; padding: 1 2; }
     .hint { text-style: dim; margin-top: 1; }
@@ -268,9 +162,9 @@ class PlaylistMaker(App):
         super().__init__()
         self.remote, self.default_name = remote, name
         self.tracks = []        # the playlist, in order
-        self.chosen = set()     # same tracks, for lookups
+        self.chosen = set()     # the same tracks, for lookups
         self.cache = {}         # folder -> every track under it
-        self.busy = set()       # ("ls", folder) while listing one level, ("all", folder) while ticking
+        self.busy = set()       # ("ls", folder) while listing one level, ("all", folder) while ticking it
         self.dirty = False
         self.quit_armed = False
         self.opened = None      # (folder, name) of the saved playlist being edited, if any
@@ -278,7 +172,7 @@ class PlaylistMaker(App):
     def compose(self) -> ComposeResult:
         with Horizontal():
             yield FolderTree(Text("/"), data=Entry("", True), id="tree")
-            yield PlaylistView(id="playlist")
+            yield TrackList(id="tracks")
         yield Footer()
 
     def on_mount(self):
@@ -286,9 +180,15 @@ class PlaylistMaker(App):
         tree.border_title = f"{self.remote}  -  create-playlist {VERSION}"
         tree.focus()
         self.start_listing(tree.root)
-        self.refresh_all()
+        self.redraw()
 
-    # ---- labels and the playlist pane
+    def in_dialog(self):
+        return isinstance(self.screen, ModalScreen)
+
+    def failed(self, title, err):
+        self.notify(str(err), title=title, severity="error", timeout=10)
+
+    # ---- drawing
 
     def label(self, e):
         if not e.path:
@@ -306,7 +206,8 @@ class PlaylistMaker(App):
             t.append("  adding...", style="dim")
         return t
 
-    def refresh_all(self, keep=None):
+    def redraw(self, keep=None):
+        """Every label in the tree, and the selected tracks; keep: the row to highlight."""
         self.chosen = set(self.tracks)
         stack = [self.query_one(FolderTree).root]
         while stack:
@@ -314,22 +215,22 @@ class PlaylistMaker(App):
             if node.data:
                 node.set_label(self.label(node.data))
             stack.extend(node.children)
-        view = self.query_one(PlaylistView)
+
+        view = self.query_one(TrackList)
         old = view.highlighted
         view.clear_options()
         view.add_options([Text.assemble(posixpath.basename(t), ("  " + posixpath.dirname(t), "dim"))
                           for t in self.tracks])
         if self.tracks:
             view.highlighted = min(keep if keep is not None else (old or 0), len(self.tracks) - 1)
-        n = len(self.tracks)
-        title = f"{self.opened[1]} - " if self.opened else ""
-        view.border_title = f"Selected tracks - {title}{n} track{'' if n == 1 else 's'}" + \
+        name = f"{self.opened[1]} - " if self.opened else ""
+        view.border_title = f"Selected tracks - {name}{plural(len(self.tracks), 'track')}" + \
             ("  (not saved)" if self.dirty else "")
         view.border_subtitle = "Shift-Up/Down: move   Del: remove   s: sort"
 
     def changed(self, keep=None):
         self.dirty, self.quit_armed = True, False
-        self.refresh_all(keep)
+        self.redraw(keep)
 
     # ---- listing folders as they are opened
 
@@ -348,23 +249,21 @@ class PlaylistMaker(App):
     @work(thread=True)
     def list_worker(self, node):
         try:
-            dirs, files = list_folder(self.remote, node.data.path)
+            folders, files = list_folder(self.remote, node.data.path)
         except Exception as err:
             self.call_from_thread(self.listing_failed, node, err)
             return
-        self.call_from_thread(self.listed, node, dirs, files)
+        self.call_from_thread(self.listed, node, folders, files)
 
-    def listed(self, node, dirs, files):
+    def listed(self, node, folders, files):
         e = node.data
         self.busy.discard(("ls", e.path))
         e.loaded = True
-        for d in dirs:
-            child = Entry(d, True)
-            node.add(self.label(child), data=child)
-        for f in files:
-            child = Entry(f, False)
-            node.add_leaf(self.label(child), data=child)
-        if not dirs and not files:
+        for path in folders:
+            node.add(self.label(Entry(path, True)), data=Entry(path, True))
+        for path in files:
+            node.add_leaf(self.label(Entry(path, False)), data=Entry(path, False))
+        if not folders and not files:
             node.add_leaf(Text("(no folders or audio)", style="dim"))
         node.set_label(self.label(e))
         node.expand()
@@ -372,8 +271,8 @@ class PlaylistMaker(App):
     def listing_failed(self, node, err):
         self.busy.discard(("ls", node.data.path))
         node.set_label(self.label(node.data))
-        node.collapse()          # opening it again retries
-        self.notify(str(err), title="rclone", severity="error", timeout=10)
+        node.collapse()                                    # opening it again retries
+        self.failed("rclone", err)
 
     # ---- tree keys
 
@@ -418,7 +317,7 @@ class PlaylistMaker(App):
             self.tick_folder(e.path)
         elif ("all", e.path) not in self.busy:
             self.busy.add(("all", e.path))
-            self.refresh_all()
+            self.redraw()
             self.tracks_worker(e.path)
 
     @work(thread=True)
@@ -437,14 +336,14 @@ class PlaylistMaker(App):
 
     def tracks_failed(self, path, err):
         self.busy.discard(("all", path))
-        self.refresh_all()
-        self.notify(str(err), title="rclone", severity="error", timeout=10)
+        self.redraw()
+        self.failed("rclone", err)
 
     def tick_folder(self, path):
         """Adds the folder's missing tracks in file-name order; if all are in, removes them."""
         found = self.cache[path]
         if not found:
-            self.refresh_all()
+            self.redraw()
             self.notify(f"No audio under /{path}")
         elif all(t in self.chosen for t in found):
             gone = set(found)
@@ -454,16 +353,16 @@ class PlaylistMaker(App):
             self.tracks += [t for t in found if t not in self.chosen]
             self.changed()
 
-    # ---- playlist keys
+    # ---- selected-tracks keys
 
     def action_move(self, step):
-        i = self.query_one(PlaylistView).highlighted
+        i = self.query_one(TrackList).highlighted
         if i is not None and 0 <= i + step < len(self.tracks):
             self.tracks[i], self.tracks[i + step] = self.tracks[i + step], self.tracks[i]
             self.changed(keep=i + step)
 
     def action_drop(self):
-        i = self.query_one(PlaylistView).highlighted
+        i = self.query_one(TrackList).highlighted
         if i is not None and self.tracks:
             del self.tracks[i]
             self.changed(keep=i)
@@ -472,10 +371,10 @@ class PlaylistMaker(App):
         self.tracks.sort(key=natural)
         self.changed()
 
-    # ---- save and quit
+    # ---- save
 
     def action_save(self):
-        if isinstance(self.screen, ModalScreen):
+        if self.in_dialog():
             return
         if not self.tracks:
             self.notify("Tick some tracks first.", severity="warning")
@@ -486,16 +385,14 @@ class PlaylistMaker(App):
                         "can't go at the top. Keep them inside one folder.", severity="error")
             return
         tracks = list(self.tracks)
-        self.push_screen(SaveScreen(self.default_name, folder),
-                         lambda r: r and self.check_worker(r[0], r[1], tracks))
+        self.push_screen(SaveDialog(self.default_name, folder),
+                         lambda answer: answer and self.check_worker(*answer, tracks))
 
     @work(thread=True)
     def check_worker(self, name, folder, tracks):
-        shown = f"/{folder}/{name}.m3u8"
-        target = at(self.remote, f"{folder}/{name}.m3u8")
-        found = subprocess.run(["rclone", "lsf", target], capture_output=True, text=True).stdout
-        if found.strip() and self.opened != (folder, name):
-            self.call_from_thread(self.push_screen, Confirm(f"{shown} already exists. Replace it?"),
+        """Asks before replacing a playlist, unless it is the one opened for editing."""
+        if self.opened != (folder, name) and exists(self.remote, f"{folder}/{name}.m3u8"):
+            self.call_from_thread(self.push_screen, Confirm(f"/{folder}/{name}.m3u8 already exists. Replace it?"),
                                   lambda yes: yes and self.write_worker(name, folder, tracks))
         else:
             self.call_from_thread(self.write_worker, name, folder, tracks)
@@ -503,34 +400,34 @@ class PlaylistMaker(App):
     @work(thread=True)
     def write_worker(self, name, folder, tracks):
         try:
-            rclone("rcat", at(self.remote, f"{folder}/{name}.m3u8"),
-                   stdin=playlist_text(tracks, folder))
+            write_playlist(self.remote, folder, name, tracks)
         except Exception as err:
-            self.call_from_thread(self.notify, str(err), title="Not saved", severity="error",
-                                  timeout=10)
+            self.call_from_thread(self.failed, "Not saved", err)
             return
         self.call_from_thread(self.saved, name, folder, tracks)
 
     def saved(self, name, folder, tracks):
-        self.default_name = name
-        self.opened = (folder, name)
-        self.dirty = tracks != self.tracks
-        self.refresh_all()
-        n = len(tracks)
-        self.notify(f"Saved /{folder}/{name}.m3u8 ({n} track{'' if n == 1 else 's'})")
+        self.default_name, self.opened = name, (folder, name)
+        self.dirty = tracks != self.tracks                 # changed while it was being written
+        self.redraw()
+        self.notify(f"Saved /{folder}/{name}.m3u8 ({plural(len(tracks), 'track')})")
+
+    # ---- open, new, quit
 
     def unless_unsaved(self, then):
         """Runs then(), first asking to discard the current playlist if it isn't saved."""
-        if self.dirty and self.tracks and not isinstance(self.screen, ModalScreen):
+        if self.in_dialog():
+            return
+        if self.dirty and self.tracks:
             self.push_screen(Confirm("The current playlist isn't saved. Discard it?"),
                              lambda yes: yes and then())
-        elif not isinstance(self.screen, ModalScreen):
+        else:
             then()
 
     def action_new_playlist(self):
         def new():
             self.tracks, self.opened, self.default_name, self.dirty = [], None, "", False
-            self.refresh_all()
+            self.redraw()
         self.unless_unsaved(new)
 
     def action_open_playlist(self):
@@ -539,7 +436,11 @@ class PlaylistMaker(App):
             self.notify("Still listing the top folder; try again in a moment.")
             return
         tops = [c.data.path for c in root.children if c.data and c.data.is_dir]
-        self.unless_unsaved(lambda: (self.notify("Looking for playlists ..."), self.find_worker(tops)))
+
+        def find():
+            self.notify("Looking for playlists ...")
+            self.find_worker(tops)
+        self.unless_unsaved(find)
 
     @work(thread=True)
     def find_worker(self, tops):
@@ -547,25 +448,23 @@ class PlaylistMaker(App):
         if not found:
             self.call_from_thread(self.notify, "No playlists found in any top-level folder.")
             return
-        self.call_from_thread(self.push_screen, OpenScreen(found),
+        self.call_from_thread(self.push_screen, OpenDialog(found),
                               lambda pick: pick and self.read_worker(*pick))
 
     @work(thread=True)
     def read_worker(self, folder, name):
         try:
-            text = rclone("cat", at(self.remote, f"{folder}/{name}.m3u8"))
+            tracks = read_playlist(self.remote, folder, name)
         except Exception as err:
-            self.call_from_thread(self.notify, str(err), title="Not opened", severity="error",
-                                  timeout=10)
+            self.call_from_thread(self.failed, "Not opened", err)
             return
-        self.call_from_thread(self.opened_playlist, folder, name, parse_playlist(text, folder))
+        self.call_from_thread(self.opened_playlist, folder, name, tracks)
 
     def opened_playlist(self, folder, name, tracks):
         self.tracks, self.opened, self.default_name, self.dirty = tracks, (folder, name), name, False
-        self.refresh_all(keep=0)
-        self.query_one(PlaylistView).focus()
-        n = len(tracks)
-        self.notify(f"Opened /{folder}/{name}.m3u8 ({n} track{'' if n == 1 else 's'})")
+        self.redraw(keep=0)
+        self.query_one(TrackList).focus()
+        self.notify(f"Opened /{folder}/{name}.m3u8 ({plural(len(tracks), 'track')})")
 
     def action_quit(self):
         if self.dirty and self.tracks and not self.quit_armed:
@@ -575,20 +474,3 @@ class PlaylistMaker(App):
             self.set_timer(4, lambda: setattr(self, "quit_armed", False))
             return
         self.exit()
-
-
-def main():
-    if sys.argv[1:] == ["--version"]:
-        print(f"create-playlist {VERSION}")
-        return
-    name = sys.argv[1] if len(sys.argv) > 1 else ""
-    remote = sys.argv[2] if len(sys.argv) > 2 else os.environ.get("ATTACCA_REMOTE", "icloud:")
-    if "/" in name:
-        sys.exit("The playlist name cannot contain /")
-    if not shutil.which("rclone"):
-        sys.exit("rclone is not installed")
-    PlaylistMaker(remote, name).run()
-
-
-if __name__ == "__main__":
-    main()

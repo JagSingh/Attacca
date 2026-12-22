@@ -1,0 +1,62 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="format-detection" content="telephone=no">
+<meta name="theme-color" content="#000000" media="(prefers-color-scheme: dark)">
+<meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<!-- Home Screen app: iOS fixes the status bar at launch and ignores theme-color, so it cannot follow
+     dark/light mode. Use white text over a strip the page keeps black in both modes (body::before). -->
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Attacca">
+<title>Attacca</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icons/icon-32.png" sizes="32x32">
+<link rel="apple-touch-icon" href="icons/icon-180.png">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+
+<header>
+  <div class="wrap">
+    <div id="brand"><img src="icons/icon-192.png" alt=""><span>Attacca</span></div>
+    <button id="pick" aria-label="Choose folder" hidden>
+      <svg viewBox="0 0 24 24"><path d="M3 6.5A1.5 1.5 0 0 1 4.5 5h4.6l2 2h8.4A1.5 1.5 0 0 1 21 8.5v9a1.5 1.5 0 0 1-1.5 1.5h-15A1.5 1.5 0 0 1 3 17.5z"/></svg>
+    </button>
+    <nav id="crumbs" aria-label="Folder path" hidden></nav>
+    <span id="count" hidden></span>
+    <span id="reading" hidden><span class="spinner"></span>Reading folder…</span>
+  </div>
+</header>
+
+<main><div class="wrap" id="list"></div></main>
+
+<footer id="player" hidden>
+  <div class="wrap">
+    <div id="now-name"></div>
+    <div class="progress">
+      <span id="elapsed">0:00</span>
+      <input type="range" id="seek" min="0" max="1" step="0.1" value="0" aria-label="Position">
+      <span id="total">-:--</span>
+    </div>
+    <div class="controls">
+      <span id="now-index"></span>
+      <span id="starting" hidden aria-label="Starting"></span>
+      <button id="prev" aria-label="Previous"><svg viewBox="0 0 24 24"><path d="M6 5h2v14H6zM20 5v14L9 12z"/></svg></button>
+      <button id="play" aria-label="Play">
+        <svg class="play" viewBox="0 0 24 24"><path d="M7 4.5v15L19.5 12z"/></svg>
+        <svg class="pause" viewBox="0 0 24 24"><path d="M6.5 4.5h4v15h-4zM13.5 4.5h4v15h-4z"/></svg>
+      </button>
+      <button id="next" aria-label="Next"><svg viewBox="0 0 24 24"><path d="M16 5h2v14h-2zM4 5v14l11-7z"/></svg></button>
+    </div>
+  </div>
+</footer>
+
+<div id="toast" role="alert" hidden></div>
+<input type="file" id="picker" webkitdirectory multiple hidden>
+
+<script type="module" src="js/main.js"></script>
+</body>
+</html>

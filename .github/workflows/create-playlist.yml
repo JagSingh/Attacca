@@ -1,0 +1,72 @@
+# Tests create-playlist, builds it as one self-contained file, create-playlist.pyz (the package plus
+# Textual), and publishes that as the rolling "create-playlist" release, replaced on every run:
+#   https://github.com/JagSingh/Attacca/releases/latest/download/create-playlist.pyz
+# Runs when create-playlist/ changes on main, or by hand from the Actions tab.
+name: create-playlist
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'create-playlist/**'
+      - '.github/workflows/create-playlist.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: write          # to replace the release and its tag
+
+concurrency:
+  group: create-playlist-release
+  cancel-in-progress: false
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: create-playlist
+    steps:
+      - uses: actions/checkout@v4
+
+      # The oldest supported Python, so backports that older versions need are bundled; the file
+      # then runs on any Python from 3.9 up.
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.9'
+
+      - name: Test
+        run: python -m unittest discover tests
+
+      - name: Build create-playlist.pyz
+        run: |
+          python -m pip install --only-binary=:all: --target build -r requirements.txt
+          if find build -name '*.so' -o -name '*.pyd' | grep -q .; then
+            echo "A dependency has compiled code, so one .pyz would not run everywhere" >&2
+            exit 1
+          fi
+          rm -rf build/bin
+          cp -r create_playlist build/
+          python -m zipapp build -m 'create_playlist.__main__:main' -p '/usr/bin/env python3' -c -o create-playlist.pyz
+
+      - name: Check it runs on Python 3.9 and the runner's own Python
+        run: |
+          python create-playlist.pyz --version
+          /usr/bin/python3 create-playlist.pyz --version
+          echo "VERSION=$(python create-playlist.pyz --version | cut -d' ' -f2)" >> "$GITHUB_ENV"
+
+      - name: Replace the create-playlist release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release delete create-playlist --cleanup-tag --yes || true
+          gh release create create-playlist create-playlist.pyz \
+            --target "$GITHUB_SHA" --latest \
+            --title "create-playlist $VERSION" \
+            --notes "Self-contained build of create-playlist $VERSION, from commit ${GITHUB_SHA::7}.
+          Needs Python 3.9 or later, and rclone set up for iCloud Drive (see create-playlist/README.md).
+
+          \`\`\`
+          curl -LO https://github.com/${GITHUB_REPOSITORY}/releases/latest/download/create-playlist.pyz
+          chmod +x create-playlist.pyz
+          ./create-playlist.pyz
+          \`\`\`"
