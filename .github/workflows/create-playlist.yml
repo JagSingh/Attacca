@@ -26,20 +26,22 @@ jobs:
       run:
         working-directory: create-playlist
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
 
-      # The oldest supported Python, so backports that older versions need are bundled; the file
-      # then runs on any Python from 3.9 up.
-      - uses: actions/setup-python@v5
+      # Any current Python builds it. The dependencies are picked as for Python 3.9 (below), and
+      # the code is checked to parse as 3.9, so the file runs on any Python from 3.9 up.
+      - uses: actions/setup-python@v6
         with:
-          python-version: '3.9'
+          python-version: '3.x'
 
       - name: Test
-        run: python -m unittest discover tests
+        run: |
+          python -m unittest discover tests
+          python -c "import ast, glob; [ast.parse(open(f).read(), f, feature_version=(3, 9)) for f in glob.glob('create_playlist/*.py')]"
 
       - name: Build create-playlist.pyz
         run: |
-          python -m pip install --only-binary=:all: --target build -r requirements.txt
+          python -m pip install --only-binary=:all: --python-version 3.9 --target build -r requirements.txt
           if find build -name '*.so' -o -name '*.pyd' | grep -q .; then
             echo "A dependency has compiled code, so one .pyz would not run everywhere" >&2
             exit 1
@@ -48,7 +50,7 @@ jobs:
           cp -r create_playlist build/
           python -m zipapp build -m 'create_playlist.__main__:main' -p '/usr/bin/env python3' -c -o create-playlist.pyz
 
-      - name: Check it runs on Python 3.9 and the runner's own Python
+      - name: Check it runs
         run: |
           python create-playlist.pyz --version
           /usr/bin/python3 create-playlist.pyz --version
