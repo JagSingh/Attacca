@@ -18,21 +18,23 @@
     <main>
         <p><a href="./">Click here to Open Attacca</a></p>
 
-        <p>An iPhone web app that does one thing: play a folder of music, start to finish.</p>
+        <p>An iPhone web app that does one thing: play a folder or a playlist of music, start to finish.</p>
         <p>Over the years you have collected FLAC, Ogg and MP3 files in folders on iCloud Drive. All you
-            want is to play everything in a folder, in order, without stopping. Attacca does exactly that:
-            tracks play in file-name order, one after another, until the folder is done.</p>
+            want is to play everything in a folder or a playlist, in order, without stopping. Attacca does
+            exactly that: tracks in a folder play in file-name order, tracks in a playlist in its order,
+            one after another, until done.</p>
         <img class="shot" src="screenshot.webp" width="300" alt="Attacca playing a folder of Chopin nocturnes">
 
         <h4>Use</h4>
         <p>Attacca picks your music through the iPhone's Files picker, a clunky app, but the only way a
             web app can reach an iCloud Drive folder (iCloud Drive only, Google Drive or Dropbox not supported).</p>
         <ol>
-            <li>Tap Open Folder in the Files App to Play, pick a folder, and tap Open.</li>
-            <li>Browse subfolders; tap a track to play from there to the end of the folder.</li>
-            <li>Playlists (.m3u8 files) show at the top of their folder; tap one, then a track, to play
-                from there to the end of the playlist.</li>
-            <li>Tap the folder name at the top to pick a folder again.</li>
+            <li>Tap "Open Folder in the Files App to Play". In the Files picker, select your music folder
+                (such as Music), then tap Open.</li>
+            <li>In Attacca, tap a playlist or a folder, then tap a track to play from there to the end of
+                the list.</li>
+            <li>Tap a name in the path at the top, or swipe back, to go up; tap the folder name to pick a
+                different folder.</li>
         </ol>
         <h4>Install on iPhone</h4>
         <ol>
@@ -41,6 +43,10 @@
             <li>In the Files app, long-press the music folder -> Keep Downloaded, so the music stays on the
                 phone.</li>
         </ol>
+        <h4>Create Playlists</h4>
+        <p>Playlists are standard .m3u8 files, saved in the music folder. Create and edit them on Linux with
+            <a href="https://github.com/JagSingh/Attacca/blob/main/create-playlist/README.md">create-playlist</a>,
+            or with any player that saves .m3u8 files.</p>
 
         <p><a href="https://github.com/JagSingh/Attacca">Click here to see the code</a>.</p>
     </main>
