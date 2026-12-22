@@ -1,126 +1,166 @@
 # Attacca
 
-*attacca* (It.): go straight into the next movement without a pause.
+*Attacca* is the Italian musical term for going straight into the next movement without a pause.
 
-An iPhone web app that plays every audio file in a folder, from iCloud Drive or the phone, start
-to finish in file-name order, or the tracks of a playlist in its order. Files stay on the phone;
-nothing is uploaded. Plain HTML, CSS and JavaScript: no build step, no dependencies.
+Attacca is a web app for the iPhone that plays music from a folder. It plays every audio file in
+the folder from start to finish in file-name order, or it plays a playlist in the playlist's own
+order. The music can be in iCloud Drive or on the phone itself. Your files are never uploaded
+anywhere. The app is plain HTML, CSS and JavaScript, with no build step and no dependencies.
 
-**[Open Attacca](https://jagmsingh.com/Attacca/)** · **[What is Attacca?](https://jagmsingh.com/Attacca/Attacca.html)**
+[Open Attacca](https://jagmsingh.com/Attacca/) or read [What is Attacca?](https://jagmsingh.com/Attacca/Attacca.html)
 
-This repo also holds **create-playlist**, a Linux terminal tool that makes the playlists:
-see [create-playlist/README.md](create-playlist/README.md).
+This repository also contains create-playlist, a terminal program for Linux that makes the
+playlists. It has its own [README](create-playlist/README.md).
 
-## Layout
-| Path | What |
+## What's in the repository
+
+| Path | Contents |
 |---|---|
-| `web/` | The web app, published as is to https://jagmsingh.com/Attacca/ |
-| `web/js/` | `main.js` wires the modules: `library` (files to folders, tracks, playlists), `store` (saved state), `player` (audio, start check, lock screen), `view` (navigation), `ui` (drawing), `version` |
-| `web/index.html`, `style.css` | Markup and styles |
-| `web/sw.js` | Offline cache |
-| `web/manifest.webmanifest`, `icons/` | Home Screen name and icons |
-| `web/Attacca.html`, `screenshot.webp` | The "What is Attacca?" page |
-| `tests/` | Unit tests for `web/js/library.js` (Node) |
-| `serve.py` | Serves `web/` on your Wi-Fi for testing, caching off |
+| `web/` | The web app. Everything in this folder is published to https://jagmsingh.com/Attacca/ |
+| `web/js/` | The app's code. `main.js` connects the other modules: `library.js` turns the picked files into folders, tracks and playlists, `store.js` saves where you left off, `player.js` plays the audio and handles the lock screen, `view.js` handles moving between folders, `ui.js` draws the screen, and `version.js` holds the version number |
+| `web/index.html`, `web/style.css` | The app's page and its styles |
+| `web/sw.js` | The service worker that lets the app open offline |
+| `web/manifest.webmanifest`, `web/icons/` | The app's name and icons for the Home Screen |
+| `web/Attacca.html`, `web/screenshot.webp` | The "What is Attacca?" page |
+| `tests/` | Unit tests for `web/js/library.js`, run with Node |
+| `serve.py` | A small web server for trying the app on your iPhone over Wi-Fi |
 | `create-playlist/` | The playlist tool, with its own README and tests |
-| `.github/workflows/` | `web.yml` tests and publishes `web/`; `create-playlist.yml` tests and releases the tool |
+| `.github/workflows/` | `web.yml` tests and publishes the web app, and `create-playlist.yml` tests and releases the playlist tool |
 
-## Use
-Needs an iPhone with iOS 18.4 or later, in Safari; anything else gets a message instead of the app.
-1. Tap **Open Folder in the Files App to Play**, pick a folder in **iCloud Drive** or **On My
-   iPhone**, tap **Open**. (iOS does not let a web page pick whole folders from Google Drive,
-   Dropbox or OneDrive.)
-2. Browse subfolders; tap a track to play from there to the end of its folder.
-3. Playlists (`.m3u8`, `.m3u`) show at the top of the folder that holds them: tap one, then a
-   track, to play from there to the end of the playlist.
-4. Tap the folder name at the top to pick again; tap a parent in the breadcrumb
-   (`Music : Bach`) to go up.
+## Using Attacca
 
-Safari cannot keep access to a folder between visits, so each visit starts with that one tap. The
-picker opens in the last folder used, and Attacca returns to the subfolder or playlist you were
-viewing and resumes the last track where you left it.
+You need an iPhone with iOS 18.4 or later, and Safari. On any other device the app shows a short
+message instead.
 
-Pick an album or a modest collection rather than all of iCloud Drive: Safari lists every file in
-the folder before handing anything over, so a very large folder is slow to open.
+1. Tap **Open Folder in the Files App to Play**. Choose a folder in **iCloud Drive** or **On My
+   iPhone**, and tap **Open**. iOS doesn't let web pages open whole folders from Google Drive,
+   Dropbox or OneDrive.
+2. Open subfolders by tapping them. Tap a track to play from there to the end of its folder.
+3. Playlists (`.m3u8` and `.m3u` files) appear at the top of the folder they are in. Tap a
+   playlist, then tap a track to play from there to the end of the playlist.
+4. To go back up, tap a folder name in the path at the top (for example `Music : Bach`). To choose
+   a different folder, tap the folder name at the top.
 
-**Install:** in Safari, open https://jagmsingh.com/Attacca/, then Share -> **Add to Home Screen**.
-In the Files app, long-press the music folder -> **Keep Downloaded**. With both, Attacca works
-fully offline.
+Safari can't keep access to a folder after you leave the page, so every visit starts with that
+tap. The Files picker opens where you last were, and Attacca takes you back to the subfolder or
+playlist you were in and carries on playing the track where you stopped.
 
-**Formats:** whatever Safari can play: MP3, AAC/M4A, ALAC, FLAC, Opus, Ogg Vorbis, WAV, AIFF, CAF,
-WebM. A file it cannot play is skipped with a message.
+Open an album or a modest collection rather than the whole of iCloud Drive. Safari reads the name
+of every file in a folder before it hands any of them over, so a very large folder takes a long
+time to open.
 
-**Limits:** a short gap between tracks while the next file loads; one tap per visit to pick the
-folder.
+To install it, open https://jagmsingh.com/Attacca/ in Safari, tap Share, then **Add to Home
+Screen**. In the Files app, long-press your music folder and choose **Keep Downloaded**. With both
+done, Attacca works without a network connection.
+
+Attacca plays any format Safari can play: MP3, AAC and M4A, ALAC, FLAC, Opus, Ogg Vorbis, WAV,
+AIFF, CAF and WebM. If a file can't be played, Attacca skips it and tells you.
+
+There are two limitations. There's a short gap between tracks while the next file loads, and you
+have to tap once on each visit to choose the folder.
 
 ## How it works
-**Library** (`library.js`). The folder picker returns every file as a flat list with relative
-paths, turned into a tree once: only files Safari can play, no hidden ones, natural order
-("Track 2" before "Track 10"). Every folder, track and playlist has a key, its path below the
-picked folder, which the saved state uses to find it again.
 
-**Playlists.** A playlist is read when first opened. Each line is a path relative to the playlist
-file (`Classical/Bach/01.flac`), matched to a track already in the library, so nothing more is
-read from iCloud. Names are compared in Unicode NFC form, since iCloud can hand them over
-decomposed. Lines that match no track are counted and reported; if they all climb above the
-picked folder, the message says to open a folder higher up. A playlist then shows and plays like
-a folder whose tracks are in its order.
+### Reading the folder
 
-**Screen** (`ui.js`, `view.js`). One list, like the Files app: names without extensions, long
-names shortened in the middle, the file type set diagonally in the icon. Each step into a folder
-or playlist pushes a history entry, so the breadcrumb and the back gesture share one stack.
+When you pick a folder, Safari gives the app a flat list of every file in it, with each file's
+path. `library.js` turns that list into a tree of folders once. It keeps only the files Safari can
+play, leaves out hidden files, and sorts names the way the Files app does, so "Track 2" comes
+before "Track 10". Each folder, track and playlist is identified by its path inside the picked
+folder, which is how the app finds it again on your next visit.
 
-**Player** (`player.js`). All sound goes through one `<audio>` element, so iOS uses its native
-media pipeline: large output buffers, lock-screen controls, Now Playing. Each track plays from its
-own file; when it ends, the next one loads. (Web Audio, before 3.0, cost about 2.5 times the audio
-energy per hour: 190 mWh against 75 mWh in iOS PowerLog, locked, same Opus files. A gapless Opus
-stream through `ManagedMediaSource` in 3.0 depended on undocumented Safari limits and could take
-the page down, so 3.1 dropped it.)
+### Playlists
 
-**Starting audio.** Safari lets a page start audio only from a tap. The tap that opens the
-picker plays a moment of silence, so a resumed track and every later one can start without
-another tap.
+A playlist file is read the first time you open it. Each line in it is the path of a track,
+relative to the playlist file (for example `Classical/Bach/01.flac`). Attacca matches each line to
+a track it already knows about, so nothing extra has to be read from iCloud. Names are compared
+in a standard Unicode form, because iCloud sometimes stores accented letters such as é as two
+characters. If some lines don't match any track, Attacca tells you how many. If those tracks are
+outside the folder you opened, it tells you to open a folder higher up. Once it's read, a playlist
+looks and plays like a folder whose tracks are in the playlist's order.
 
-**Start check.** Safari sometimes accepts a play and produces nothing: the time stays put, with
-no sound, even after its own `playing` event. So every start is checked, however it came (the
-app, a tap, the lock screen, Bluetooth or car controls, the end of a call): all fire the
-element's `play` event. Started means the time has moved; a spinner shows until then. Not
-started after 4 s: one pause and play. Still not started 4 s later, or refused by Safari:
-stopped where it is, with a message asking for a tap. Any pause, yours or iOS handing the audio
-to a call or another app, ends the check, so Attacca never takes the audio back.
+### The screen
 
-**Lock screen.** Play, pause and the position come from the `<audio>` element; previous, next and
-scrub go to the player. The album line shows the playlist's name, or the track's folder. The
-audio session is `playback`, so music keeps going when locked and ignores the silent switch.
+The screen is a single list, like the Files app. Names are shown without their extensions, long
+names are shortened in the middle, and each track's icon shows its file type. Every folder or
+playlist you open adds an entry to the browser history, so swiping back and tapping the path at
+the top do the same thing.
 
-**Saved state** (`store.js`). In `localStorage`: the picked folder's name, the subfolder or
-playlist being viewed, and the track, its playlist and the position (every 15 s, on track change,
-on pause, and when the screen turns off). The same folder restores both; a different folder
-clears them.
+### Playing audio
 
-**Offline** (`sw.js`). Serves the app's files from its cache at once, so a launch never waits on
-the network, and refreshes them in the background, so a new version shows on the second launch
-after it is published. Music never passes through it.
+All sound goes through a single `<audio>` element, which means iOS uses its own media system for
+it. That gives larger audio buffers, lock-screen controls and Now Playing. Each track plays from
+its own file, and when it ends the next one loads.
 
-**Look.** Black, white and grey only. Dark by default, in pure black so OLED pixels switch off;
-light when the iPhone is in Light Mode.
+Earlier versions worked differently. Before version 3.0, Attacca used Web Audio, which used about
+two and a half times as much energy for audio: 190 mWh an hour against 75 mWh, measured with iOS
+PowerLog while locked, playing the same Opus files. Version 3.0 played Opus without gaps through
+`ManagedMediaSource`, but that depended on undocumented limits in Safari and could crash the
+page, so version 3.1 removed it.
 
-## Develop
-**Test on the iPhone:** `python3 serve.py 8000`, then open `http://<computer-ip>:8000` on the
-iPhone. Offline launch needs HTTPS, so it does not work from there. Each way a track starts
-should show the spinner briefly, then the time moving:
-1. Opening a folder resumes the saved track
-2. Tap a track; a track ends and the next one starts
-3. Next, Previous, a skipped file
-4. Play after a pause, in the app, from the lock screen, Control Center, Bluetooth or the car
-5. Playback resumes after a phone call or Siri
-6. A playlist: a track runs into the next one in the playlist, not its folder; close and reopen
-   the folder and the playlist and track come back
+Safari only lets a page start audio in response to a tap. The tap that opens the Files picker
+also plays a moment of silence, and after that Attacca can resume your track and start the
+following ones without another tap.
 
-**Unit tests:** `node --test tests/*.test.mjs` (Node 22).
+### Checking that playback really started
 
-**Publish:** push to `main`. `.github/workflows/web.yml` runs the tests, then publishes `web/` to
-GitHub Pages (Settings > Pages > Source: **GitHub Actions**).
+Sometimes Safari accepts a request to play but nothing happens: the time doesn't move and there's
+no sound, even though Safari reports that it is playing. So Attacca checks every start, however
+it was triggered. That includes the app's own buttons, tapping a track, the lock screen,
+Bluetooth or car controls, and the end of a phone call, because all of them trigger the audio
+element's `play` event. Playback counts as started once the time moves forward, and a spinner
+shows until then. If it hasn't started after 4 seconds, Attacca pauses and plays once more. If it
+still hasn't started 4 seconds later, or Safari refuses to play, Attacca stops and asks you to tap
+Play. If you pause, or iOS gives the audio to a phone call or another app, the check stops. That
+way Attacca never takes the audio back from something else.
 
-**Version:** `VERSION` in `web/js/version.js`, shown at the bottom of the start screen; changes
-are in the commit history.
+### The lock screen
+
+Play, pause and the position on the lock screen come straight from the audio element. Previous,
+next and scrubbing are handled by Attacca's player. The album line shows the playlist's name when
+a playlist is playing, and otherwise the track's folder. The audio session is set to `playback`,
+so music keeps playing when the phone is locked and isn't muted by the silent switch.
+
+### Remembering where you were
+
+`store.js` keeps a few things in the browser's local storage: the name of the folder you picked,
+the subfolder or playlist you were viewing, and the track, its playlist and the position in it.
+The position is saved every 15 seconds, when the track changes, when you pause, and when the
+screen turns off. If you pick the same folder next time, Attacca restores all of this. If you
+pick a different folder, it starts fresh.
+
+### Working offline
+
+The service worker (`sw.js`) keeps a copy of the app's own files. It serves the app from that
+copy straight away, so the app opens without waiting for the network, and fetches fresh copies in
+the background. As a result, a new version appears the second time you open the app after it has
+been published. Music never passes through the service worker.
+
+### Appearance
+
+The app uses only black, white and grey. It's dark by default, using pure black so that OLED
+screens switch those pixels off, and light when the iPhone is set to Light Mode.
+
+## Development
+
+To try the app on your iPhone, run `python3 serve.py 8000` on your computer and open
+`http://<your-computer's-ip>:8000` in Safari on the phone. The offline mode needs HTTPS, so it
+won't work this way. Each time a track starts, you should see the spinner briefly and then the
+time start to move. These are the cases worth checking:
+
+1. Opening a folder resumes the saved track.
+2. Tapping a track plays it, and when it ends the next one starts.
+3. Next, Previous, and skipping a file that can't be played.
+4. Playing after a pause from the app, the lock screen, Control Center, Bluetooth and the car.
+5. Playback resumes after a phone call or Siri.
+6. In a playlist, a track is followed by the next track in the playlist, not in its folder. After
+   closing and reopening the folder, the playlist and track come back.
+
+To run the unit tests, use `node --test tests/*.test.mjs`. They need Node 22.
+
+To publish, push to `main`. The `web.yml` workflow runs the tests and then publishes `web/` to
+GitHub Pages. For this to work, the repository's Pages source must be set to **GitHub Actions**
+(under Settings, then Pages).
+
+The version number is `VERSION` in `web/js/version.js`. It's shown at the bottom of the start
+screen. The list of changes is the commit history.
