@@ -1,6 +1,6 @@
 # Attacca
 
-*attacca (It.):* go straight into the next movement without a pause.
+**attacca** (It.): go straight into the next movement without a pause.
 
 An iPhone web app that plays every audio file in a folder, from iCloud Drive or the phone, start to finish in file-name order, or the tracks of a playlist in its order. Files stay on the phone; nothing is uploaded. Plain HTML, CSS and JavaScript: no build step, no dependencies.
 
