@@ -1,11 +1,8 @@
 # Attacca
 
-*Attacca* is the Italian musical term for going straight into the next movement without a pause.
+*attacca (It.):* go straight into the next movement without a pause.
 
-Attacca is a web app for the iPhone that plays music from a folder. It plays every audio file in
-the folder from start to finish in file-name order, or it plays a playlist in the playlist's own
-order. The music can be in iCloud Drive or on the phone itself. Your files are never uploaded
-anywhere. The app is plain HTML, CSS and JavaScript, with no build step and no dependencies.
+An iPhone web app that plays every audio file in a folder, from iCloud Drive or the phone, start to finish in file-name order, or the tracks of a playlist in its order. Files stay on the phone; nothing is uploaded. Plain HTML, CSS and JavaScript: no build step, no dependencies.
 
 [Open Attacca](https://jagmsingh.com/Attacca/) or read [What is Attacca?](https://jagmsingh.com/Attacca/Attacca.html)
 
