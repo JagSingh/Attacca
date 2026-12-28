@@ -1,7 +1,7 @@
 // Tests for web/js/library.js. Run from the repo root: node --test tests/
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { buildLibrary, readPlaylist, followPath, findSaved, missingText, folderName } from '../web/js/library.js';
+import { buildLibrary, readPlaylist, followPath, findSaved, missingText, folderName, opusLength } from '../web/js/library.js';
 
 // A picked file as Safari hands it over: its path starts with the picked folder's name.
 const file = (path, text = '') => ({ name: path.split('/').at(-1), webkitRelativePath: path, text: async () => text });
@@ -98,4 +98,35 @@ test('the saved track resumes in its playlist, else in its folder', async () => 
 test('iCloud Drive shows by its name', () => {
   assert.equal(folderName('com~apple~CloudDocs'), 'iCloud Drive');
   assert.equal(folderName('Music'), 'Music');
+});
+
+// An Ogg page: a 27-byte header, the segment table, then the data.
+const page = (samples, data, stream = 7) => {
+  const segments = [...Array(Math.floor(data.length / 255)).fill(255), data.length % 255];
+  const head = Buffer.alloc(27);
+  head.write('OggS');
+  head.writeBigInt64LE(BigInt(samples), 6);
+  head.writeUInt32LE(stream, 14);
+  head[26] = segments.length;
+  return Buffer.concat([head, Buffer.from(segments), data]);
+};
+const opusHead = (leadIn, magic = 'OpusHead') => {
+  const data = Buffer.alloc(19);
+  data.write(magic);
+  data.writeUInt16LE(leadIn, 10);
+  return data;
+};
+
+test('the length of an Opus file comes from its last page', async () => {
+  const audio = Buffer.alloc(60000);
+  const pages = [page(0, opusHead(312)), page(48000, audio), page(190 * 48000 + 312, audio)];
+  assert.equal(await opusLength(new Blob(pages)), 190);
+  assert.equal(await opusLength(new Blob([...pages, page(-1, Buffer.alloc(9))])), 190);   // no packet ends there
+  assert.equal(await opusLength(new Blob([...pages, page(5, Buffer.alloc(9), 8)])), 190);   // another stream
+});
+
+test('other files have no length of their own', async () => {
+  assert.equal(await opusLength(new Blob([])), 0);
+  assert.equal(await opusLength(new Blob(['ID3'.padEnd(200000, 'x')])), 0);
+  assert.equal(await opusLength(new Blob([page(0, opusHead(0, 'vorbisXX')), page(48000, Buffer.alloc(100))])), 0);
 });

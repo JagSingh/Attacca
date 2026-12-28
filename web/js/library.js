@@ -109,6 +109,22 @@ export async function readPlaylist(list, library) {
   return Object.assign(list, { tracks, missing, outside, folders: [], playlists: [], sub: new Map() });
 }
 
+// The length in seconds of an Opus file, or 0 for anything else. An Ogg file gives its length only
+// in its last page: the count of 48 kHz samples up to there, less the encoder's lead-in, which the
+// first page gives. A page is at most 65307 bytes, so the last 64 KB hold the start of the last one.
+export async function opusLength(file) {
+  const OGGS = 0x4f676753, OPUS = 0x4f707573;              // 'OggS', and 'Opus' from 'OpusHead'
+  const head = new DataView(await file.slice(0, 48).arrayBuffer());
+  if (head.byteLength < 48 || head.getUint32(0) !== OGGS || head.getUint32(28) !== OPUS) return 0;
+  const tail = new DataView(await file.slice(-65536).arrayBuffer());
+  for (let i = tail.byteLength - 27; i >= 0; i--) {
+    if (tail.getUint32(i) !== OGGS || tail.getUint32(i + 14) !== head.getUint32(14)) continue;   // same stream
+    const samples = Number(tail.getBigInt64(i + 6, true));   // -1 if no packet ends in this page
+    if (samples > 0) return Math.max(0, samples - head.getUint16(38, true)) / 48000;
+  }
+  return 0;
+}
+
 // The folder at a saved path of names, as far as it still exists, with the folders along the way.
 export function followPath(root, names = []) {
   const path = [];

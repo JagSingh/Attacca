@@ -96,6 +96,11 @@ and iOS refuses if another app is on screen, so the next track would load and st
 Attacca treats that jump as the end of the track and loads the next one. The last track ends
 normally, which releases the audio.
 
+For Opus files, Attacca reads the track's length from the end of the file. Safari only estimates it
+from the bitrate of the first few seconds, and a track that starts with silence can show 14 minutes
+instead of 3. Most of the progress bar would then lie past the end of the music. The lock screen
+still shows Safari's estimate.
+
 Earlier versions worked differently. Before version 3.0, Attacca used Web Audio, which used about
 two and a half times as much energy for audio: 190 mWh an hour against 75 mWh, measured with iOS
 PowerLog while locked, playing the same Opus files. Version 3.0 played Opus without gaps through

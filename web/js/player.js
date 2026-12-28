@@ -2,7 +2,7 @@
 // so iOS uses its native media pipeline: large output buffers, lock-screen controls, Now Playing.
 // Each track plays from its own file; when it finishes, the next one loads, with a short gap.
 import { store } from './store.js';
-import { folderName } from './library.js';
+import { folderName, opusLength } from './library.js';
 
 const audio = new Audio();
 audio.preload = 'auto';
@@ -17,7 +17,9 @@ export const player = {
   index: 0,
   url: '',               // object URL of the loaded track; empty when none is loaded
   pending: null,         // a position to start from, applied once Safari knows the track's length
+  length: 0,             // the track's true length, read from an Opus file; 0 if not known
   target: null,          // where the player's own seek is going; null when it is not seeking
+  ownSeek: false,        // the next seeking event belongs to the player's own seek
   check: null,           // start check in progress: { from, timer }
   unlocked: false,
   lastSave: 0,
@@ -26,7 +28,10 @@ export const player = {
   get active() { return !!this.url; },
   get playing() { return this.active && !audio.paused; },  // includes a start being checked
   get position() { return this.active ? this.pending ?? (audio.currentTime || 0) : 0; },
-  get duration() { return this.active && Number.isFinite(audio.duration) ? audio.duration : 0; },
+  get duration() {
+    if (!this.active) return 0;
+    return this.length || (Number.isFinite(audio.duration) ? audio.duration : 0);
+  },
 
   // Safari lets a page start audio only from a tap. The tap that opens the folder picker plays a
   // moment of silence, so a resumed track and every later one can start without a tap.
@@ -73,6 +78,7 @@ export const player = {
   // Every seek the player makes goes through here, so onSeeking can tell it from the end of a track.
   moveTo(t) {
     this.target = t;
+    this.ownSeek = true;
     audio.currentTime = t;
   },
 
@@ -100,14 +106,27 @@ export const player = {
     if (!this.queue[i]) { this.finish(); return; }
     this.index = i;
     this.pending = pos > 0 ? pos : null;
+    this.length = 0;
     this.target = null;
+    this.ownSeek = false;
     const old = this.url;
     this.url = URL.createObjectURL(this.queue[i].file);
     audio.loop = i < this.queue.length - 1;
     audio.src = this.url;
     if (old) URL.revokeObjectURL(old);
     this.resume();
+    this.readLength();
     this.save(true);
+    this.changed();
+  },
+
+  // Safari estimates an Opus track's length from the bitrate of its first seconds, so a silent start
+  // can turn 3 minutes into 14. The file gives the true length. If it can't be read, Safari's stays.
+  async readLength() {
+    const url = this.url;
+    const length = await opusLength(this.track.file).catch(() => 0);
+    if (!length || url !== this.url) return;               // another track has loaded meanwhile
+    this.length = length;
     this.changed();
   },
 
@@ -184,6 +203,7 @@ export const player = {
   },
 
   onTime() {
+    if (!audio.seeking) this.ownSeek = false;              // a seek Safari ignored sends no seeking event
     if (this.check && this.pending === null && audio.currentTime > this.check.from + 0.2) {
       this.endCheck();
       this.changed();
@@ -198,10 +218,15 @@ export const player = {
     this.changed();
   },
 
-  // A jump to the start that the player did not make: a track with loop on has finished.
+  // A jump to the start that the player did not make: a track with loop on has finished. The
+  // player's own seek is let through wherever it lands, as Safari can miss and land at 0:00. When
+  // seeks follow each other quickly, a second event is known by its target.
   onSeeking() {
+    const own = this.ownSeek;
+    this.ownSeek = false;
+    if (own) return;
     if (!this.active || !audio.loop || audio.currentTime > 1) return;
-    if (this.target !== null && Math.abs(audio.currentTime - this.target) < 1) return;   // our own seek
+    if (this.target !== null && Math.abs(audio.currentTime - this.target) < 1) return;
     this.start(this.index + 1);
   },
 
