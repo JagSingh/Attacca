@@ -87,7 +87,14 @@ the top do the same thing.
 
 All sound goes through a single `<audio>` element, which means iOS uses its own media system for
 it. That gives larger audio buffers, lock-screen controls and Now Playing. Each track plays from
-its own file, and when it ends the next one loads.
+its own file, and when it finishes the next one loads.
+
+Every track except the last has the audio element's `loop` setting on, although no track repeats.
+When a track ends, Safari closes the app's audio session. The next track then has to open it again,
+and iOS refuses if another app is on screen, so the next track would load and stay paused. With
+`loop` on, a finished track jumps back to 0:00 instead of ending, which keeps the session open.
+Attacca treats that jump as the end of the track and loads the next one. The last track ends
+normally, which releases the audio.
 
 Earlier versions worked differently. Before version 3.0, Attacca used Web Audio, which used about
 two and a half times as much energy for audio: 190 mWh an hour against 75 mWh, measured with iOS
@@ -146,8 +153,10 @@ won't work this way. Each time a track starts, you should see the spinner briefl
 time start to move. These are the cases worth checking:
 
 1. Opening a folder resumes the saved track.
-2. Tapping a track plays it, and when it ends the next one starts.
-3. Next, Previous, and skipping a file that can't be played.
+2. Tapping a track plays it, and when it ends the next one starts: with Attacca on screen, with the
+   phone locked, and with another app (such as Safari) on screen. The last track stops at its end.
+3. Next, Previous, dragging the position to the start and to the end, and skipping a file that
+   can't be played.
 4. Playing after a pause from the app, the lock screen, Control Center, Bluetooth and the car.
 5. Playback resumes after a phone call or Siri.
 6. In a playlist, a track is followed by the next track in the playlist, not in its folder. After

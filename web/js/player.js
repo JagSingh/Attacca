@@ -1,6 +1,6 @@
 // The player: a queue of tracks (a folder's or a playlist's) played through one <audio> element,
 // so iOS uses its native media pipeline: large output buffers, lock-screen controls, Now Playing.
-// Each track plays from its own file; when it ends, the next one loads, with a short gap.
+// Each track plays from its own file; when it finishes, the next one loads, with a short gap.
 import { store } from './store.js';
 import { folderName } from './library.js';
 
@@ -16,7 +16,8 @@ export const player = {
   list: null,            // the playlist being played, or null for a folder
   index: 0,
   url: '',               // object URL of the loaded track; empty when none is loaded
-  pending: null,         // a saved position, applied once Safari knows the track's length
+  pending: null,         // a position to start from, applied once Safari knows the track's length
+  target: null,          // where the player's own seek is going; null when it is not seeking
   check: null,           // start check in progress: { from, timer }
   unlocked: false,
   lastSave: 0,
@@ -61,12 +62,18 @@ export const player = {
 
   seek(t) {
     if (!this.active) return;
-    if (this.pending !== null) this.pending = t;           // applied once the length is known
+    if (this.pending !== null || !audio.readyState) this.pending = t;   // applied once the length is known
     else {
-      audio.currentTime = t;
+      this.moveTo(t);
       if (this.check) this.check.from = t;                 // measure the start from the new spot
     }
     this.changed();
+  },
+
+  // Every seek the player makes goes through here, so onSeeking can tell it from the end of a track.
+  moveTo(t) {
+    this.target = t;
+    audio.currentTime = t;
   },
 
   // A different folder: forget the queue.
@@ -82,13 +89,21 @@ export const player = {
 
   // Loads track i and plays it at once. When started by a tap, play() runs inside the tap, which
   // Safari always honours. A saved position waits for the track's length (onMetadata).
+  //
+  // Every track but the last has loop on, although none repeats. When a track ends, Safari closes
+  // the app's audio session, and with another app on screen iOS does not let it open again, so the
+  // next track would load and stay paused. With loop on, the track jumps back to 0:00 instead of
+  // ending, the session stays open, and onSeeking starts the next track. Do not pause before
+  // changing the source: in the background, some iOS versions close the session on a pause too.
   start(i, pos = 0) {
     this.endCheck();
     if (!this.queue[i]) { this.finish(); return; }
     this.index = i;
     this.pending = pos > 0 ? pos : null;
+    this.target = null;
     const old = this.url;
     this.url = URL.createObjectURL(this.queue[i].file);
+    audio.loop = i < this.queue.length - 1;
     audio.src = this.url;
     if (old) URL.revokeObjectURL(old);
     this.resume();
@@ -164,7 +179,7 @@ export const player = {
     const pos = this.pending;
     this.pending = null;
     if (this.duration && pos >= this.duration - 1) { this.next(); return; }   // saved at the very end
-    audio.currentTime = pos;
+    this.moveTo(pos);
     if (this.check) this.check.from = pos;
   },
 
@@ -183,6 +198,19 @@ export const player = {
     this.changed();
   },
 
+  // A jump to the start that the player did not make: a track with loop on has finished.
+  onSeeking() {
+    if (!this.active || !audio.loop || audio.currentTime > 1) return;
+    if (this.target !== null && Math.abs(audio.currentTime - this.target) < 1) return;   // our own seek
+    this.start(this.index + 1);
+  },
+
+  onSeeked() {
+    if (!audio.seeking) this.target = null;                // unless another seek has begun
+    this.changed();
+  },
+
+  // The last track, which has loop off.
   onEnded() {
     if (this.active) this.start(this.index + 1);           // not for the unlock clip
   },
@@ -210,7 +238,8 @@ audio.addEventListener('play', () => player.armCheck());
 audio.addEventListener('pause', () => player.onPause());
 audio.addEventListener('timeupdate', () => player.onTime());
 audio.addEventListener('loadedmetadata', () => player.onMetadata());
-audio.addEventListener('seeked', () => player.changed());
+audio.addEventListener('seeking', () => player.onSeeking());
+audio.addEventListener('seeked', () => player.onSeeked());
 audio.addEventListener('durationchange', () => player.changed());   // Safari refines its estimate
 audio.addEventListener('ended', () => player.onEnded());
 audio.addEventListener('error', () => player.onError());
