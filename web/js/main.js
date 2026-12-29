@@ -40,6 +40,7 @@ function setReading(on) {
 
 // The tap that opens the picker also unlocks audio.
 function pick() {
+  inUse = true;
   player.unlock();
   if (ui.reading) ui.toast('Still reading the folder. Large or iCloud folders can take a while.');
   $('#picker').click();
@@ -58,6 +59,25 @@ function onPicked(files) {
     return;
   }
   view.open(library);
+}
+
+// ------------------------------------------------------------------ new versions
+
+// A new version downloads in the background (sw.js). This page has loaded all its files by now, so
+// the new version can safely take over at once, and the page reloads to show it. If a folder has
+// been asked for, the page is left alone, and the new version shows at the next refresh or launch.
+let inUse = false;                                         // set by the first tap on the button
+async function followVersions() {
+  const sw = navigator.serviceWorker;
+  if (sw.controller) {                                     // not on the first launch, which is up to date
+    sw.addEventListener('controllerchange', () => { if (!inUse) location.reload(); });
+  }
+  const registration = await sw.register('sw.js');
+  const takeOver = () => registration.waiting?.postMessage('takeOver');
+  const watch = () => registration.installing?.addEventListener('statechange', takeOver);
+  takeOver();                                              // downloaded earlier
+  watch();                                                 // downloading now
+  registration.addEventListener('updatefound', watch);     // found later
 }
 
 // ------------------------------------------------------------------ wiring
@@ -98,7 +118,7 @@ document.addEventListener('visibilitychange', () => {
 if (supportedDevice()) ui.renderStart(pick); else ui.renderUnsupported(MIN_IOS.join('.'));
 
 if ('serviceWorker' in navigator && location.protocol === 'https:') {
-  navigator.serviceWorker.register('sw.js').catch(() => {});
+  followVersions().catch(() => {});
 }
 
 // For tests: hand files to the app as the picker would.

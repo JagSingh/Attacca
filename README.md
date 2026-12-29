@@ -19,7 +19,7 @@ playlists. It has its own [README](create-playlist/README.md).
 | `web/sw.js` | The service worker that lets the app open offline |
 | `web/manifest.webmanifest`, `web/icons/` | The app's name and icons for the Home Screen |
 | `web/Attacca.html`, `web/screenshot.webp` | The "What is Attacca?" page |
-| `tests/` | Unit tests for `web/js/library.js`, run with Node |
+| `tests/` | Unit tests for `web/js/library.js`, and checks on `web/sw.js`, run with Node |
 | `serve.py` | A small web server for trying the app on your iPhone over Wi-Fi |
 | `create-playlist/` | The playlist tool, with its own README and tests |
 | `.github/workflows/` | `web.yml` tests and publishes the web app, and `create-playlist.yml` tests and releases the playlist tool |
@@ -140,10 +140,17 @@ pick a different folder, it starts fresh.
 
 ### Working offline
 
-The service worker (`sw.js`) keeps a copy of the app's own files. It serves the app from that
-copy straight away, so the app opens without waiting for the network, and fetches fresh copies in
-the background. As a result, a new version appears the second time you open the app after it has
-been published. Music never passes through the service worker.
+The service worker (`sw.js`) saves all of the app's own files the first time you open the app
+online. It serves the app from that copy straight away, so the app opens without waiting for the
+network. Music never passes through the service worker.
+
+Each version is saved as one complete set. When a new version has been published, the service worker
+downloads all of its files in the background while the current version keeps running. If any
+download fails, it drops the new set and tries again at a later launch, so files from two versions
+never mix. Once the new set is complete, the app reloads itself to show it, a few seconds after you
+open or refresh it. If you have already tapped the button to open a folder by then, the app leaves
+you alone, and the new version appears the next time you open or refresh it. Your saved place is
+kept, and there's no need to delete the app to update it.
 
 ### Appearance
 
@@ -173,5 +180,8 @@ To publish, push to `main`. The `web.yml` workflow runs the tests and then publi
 GitHub Pages. For this to work, the repository's Pages source must be set to **GitHub Actions**
 (under Settings, then Pages).
 
-The version number is `VERSION` in `web/js/version.js`. It's shown at the bottom of the start
-screen. The list of changes is the commit history.
+The version number is `VERSION` in `web/js/version.js`, and again in `web/sw.js`. Every change to
+the app needs a new number in both, because phones only fetch the new files when `sw.js` changes. A
+new file in `web/` also has to be added to `FILES` in `sw.js`. The tests check both, and nothing is
+published if they fail. The number is shown at the bottom of the start screen. The list of changes
+is the commit history.
