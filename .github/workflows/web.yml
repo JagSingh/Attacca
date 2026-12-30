@@ -1,15 +1,11 @@
-# Publishes the web app (web/) to GitHub Pages, at https://jagmsingh.com/Attacca/, after its tests
-# pass. Runs when web/ or tests/ change on main, or by hand from the Actions tab.
-# Needs Settings > Pages > Build and deployment > Source: GitHub Actions.
+# Tests the web app and publishes web/ to https://jagmsingh.com/Attacca/ (GitHub Pages).
+# In the repository's Settings > Pages, the source has to be GitHub Actions.
 name: web
 
 on:
   push:
     branches: [main]
-    paths:
-      - 'web/**'
-      - 'tests/**'
-      - '.github/workflows/web.yml'
+    paths: ['web/**', 'tests/**', '.github/workflows/web.yml']
   workflow_dispatch:
 
 permissions:
@@ -22,20 +18,19 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  deploy:
+  publish:
     runs-on: ubuntu-latest
     environment:
       name: github-pages
-      url: ${{ steps.deploy.outputs.page_url }}
+      url: ${{ steps.publish.outputs.page_url }}
     steps:
       - uses: actions/checkout@v6
       - uses: actions/setup-node@v5
         with:
           node-version: 22
-      - name: Test
-        run: node --test tests/*.test.mjs
+      - run: node --test tests/*.test.mjs
       - uses: actions/upload-pages-artifact@v5
         with:
           path: web
-      - id: deploy
-        uses: actions/deploy-pages@v4
+      - uses: actions/deploy-pages@v4
+        id: publish
