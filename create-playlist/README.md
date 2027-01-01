@@ -76,6 +76,8 @@ because Apple doesn't make an iCloud Drive client for Linux.
    can be reversed) and your sign-in. Run `chmod 600 ~/.config/rclone/rclone.conf` so that only
    you can read it. For extra protection you can encrypt it: run `rclone config`, choose `s` (Set
    configuration password), and rclone will ask for that password each time it runs.
+   create-playlist asks for it once, when it starts, and never saves it. If you set
+   `RCLONE_CONFIG_PASS`, it uses that and doesn't ask.
 
 The sign-in lasts 30 days. After that, rclone fails with a sign-in error, and you renew it with
 `rclone config reconnect icloud:` and a new code.

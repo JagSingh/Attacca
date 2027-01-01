@@ -1,2 +1,2 @@
 """create-playlist: create and edit .m3u8 playlists for Attacca from music in iCloud Drive."""
-VERSION = "2.0.0"
+VERSION = "2.1.0"

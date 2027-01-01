@@ -6,6 +6,7 @@ Paths are from the top of the remote, with forward slashes and no leading slash:
 tracks (Music/Evening.m3u8), with each track's path relative to it (Classical/Bach/01.flac).
 """
 import json
+import os
 import posixpath
 import re
 import subprocess
@@ -43,12 +44,34 @@ def at(remote, path):
 
 
 def rclone(*args, stdin=None):
-    """Runs rclone and returns its output. On failure, raises with rclone's last error line."""
-    r = subprocess.run(["rclone", *args], input=stdin, capture_output=True, text=True)
+    """Runs rclone and returns its output. On failure, raises with rclone's last error line.
+    rclone may not ask for its config password here: nobody would see the question."""
+    r = subprocess.run(["rclone", "--ask-password=false", *args],
+                       input=stdin, capture_output=True, text=True)
     if r.returncode:
         lines = r.stderr.strip().splitlines()
         raise RuntimeError(lines[-1] if lines else f"rclone exited with {r.returncode}")
     return r.stdout
+
+
+def locked():
+    """True if rclone's config is encrypted and RCLONE_CONFIG_PASS does not open it."""
+    try:
+        rclone("listremotes")
+    except RuntimeError as err:
+        return "unable to decrypt configuration" in str(err)
+    return False
+
+
+def unlock(ask, tries=3):
+    """Opens an encrypted rclone config: calls ask(again) for the password until one works, and
+    returns whether one did. Does not ask if the config is open already. The password is kept only
+    in this program's environment, where each rclone it runs finds it. It is never saved."""
+    for attempt in range(tries):
+        if not locked():
+            return True
+        os.environ["RCLONE_CONFIG_PASS"] = ask(attempt > 0)
+    return not locked()
 
 
 def list_folder(remote, path):

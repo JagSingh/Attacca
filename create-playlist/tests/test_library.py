@@ -34,7 +34,10 @@ class Library(unittest.TestCase):
         bin_dir.mkdir()
         shutil.copy(Path(__file__).parent / "fake_rclone.py", bin_dir / "rclone")
         (bin_dir / "rclone").chmod(stat.S_IRWXU)
-        self.env = {k: os.environ.get(k) for k in ("PATH", "FAKE_REMOTE")}
+        self.env = {k: os.environ.get(k)
+                    for k in ("PATH", "FAKE_REMOTE", "FAKE_PASSWORD", "RCLONE_CONFIG_PASS")}
+        os.environ.pop("FAKE_PASSWORD", None)
+        os.environ.pop("RCLONE_CONFIG_PASS", None)
         os.environ["PATH"] = f"{bin_dir}{os.pathsep}{os.environ['PATH']}"
         os.environ["FAKE_REMOTE"] = str(drive)
         self.drive = drive
@@ -62,6 +65,27 @@ class Library(unittest.TestCase):
     def test_rclone_errors_carry_rclones_message(self):
         with self.assertRaisesRegex(RuntimeError, "directory not found"):
             lib.list_folder(R, "Nope")
+
+    def test_unlock_does_not_ask_when_the_config_is_open(self):
+        self.assertTrue(lib.unlock(lambda again: self.fail("asked")))
+        os.environ["FAKE_PASSWORD"] = os.environ["RCLONE_CONFIG_PASS"] = "right"
+        self.assertTrue(lib.unlock(lambda again: self.fail("asked")))
+
+    def test_unlock_asks_until_the_password_is_right_then_everything_works(self):
+        os.environ["FAKE_PASSWORD"] = "right"
+        with self.assertRaisesRegex(RuntimeError, "unable to decrypt configuration"):
+            lib.list_folder(R, "")
+        answers, asked = ["wrong", "", "right"], []
+        self.assertTrue(lib.unlock(lambda again: asked.append(again) or answers.pop(0)))
+        self.assertEqual(asked, [False, True, True])
+        lib.write_playlist(R, "Music", "Evening", ["Music/Jazz/So What.m4a"])
+        self.assertEqual(lib.read_playlist(R, "Music", "Evening"), ["Music/Jazz/So What.m4a"])
+
+    def test_unlock_gives_up_after_three_tries(self):
+        os.environ["FAKE_PASSWORD"] = "right"
+        asked = []
+        self.assertFalse(lib.unlock(lambda again: asked.append(again) or "wrong"))
+        self.assertEqual(len(asked), 3)
 
     def test_save_folder_is_the_top_level_folder(self):
         self.assertEqual(lib.save_folder(["Music/Classical/Bach/a.flac", "Music/Jazz/b.m4a"]), "Music")

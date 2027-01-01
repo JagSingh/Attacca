@@ -1,13 +1,13 @@
 #!/usr/bin/env python3
 """A stand-in for rclone, for the tests: the remote "icloud:" is the folder in $FAKE_REMOTE.
-Handles only what create-playlist uses: lsjson [-R --files-only], lsf [--files-only], cat, rcat."""
+Handles only what create-playlist uses: listremotes, lsjson [-R --files-only], lsf [--files-only],
+cat, rcat. If $FAKE_PASSWORD is set, its config is encrypted with that password."""
 import json
 import os
 import sys
 
-args = [a for a in sys.argv[1:] if a not in ("--no-modtime", "--no-mimetype")]
+args = [a for a in sys.argv[1:] if a not in ("--ask-password=false", "--no-modtime", "--no-mimetype")]
 command, target = args[0], args[-1]
-path = os.path.join(os.environ["FAKE_REMOTE"], target.split(":", 1)[1])
 
 
 def fail(message):
@@ -15,6 +15,19 @@ def fail(message):
     sys.exit(3)
 
 
+if "--ask-password=false" not in sys.argv:
+    fail("create-playlist must never let rclone ask for the password")
+password, given = os.environ.get("FAKE_PASSWORD"), os.environ.get("RCLONE_CONFIG_PASS")
+if password and given != password:      # the real rclone's messages
+    fail("Failed to load config file: " + (
+        "using RCLONE_CONFIG_PASS env password, unable to decrypt configuration" if given else
+        "unable to decrypt configuration and not allowed to ask for password - "
+        "set RCLONE_CONFIG_PASS to your configuration password"))
+if command == "listremotes":
+    print("icloud:")
+    sys.exit()
+
+path = os.path.join(os.environ["FAKE_REMOTE"], target.split(":", 1)[1])
 if command == "lsjson":
     if not os.path.isdir(path):
         fail("directory not found")
